@@ -85,6 +85,7 @@ import dev.jellycloud.player.core.SeerrClient
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalArtwork
+import dev.jellycloud.player.design.LocalContentRefresh
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalMotionReduced
 import dev.jellycloud.player.design.LocalTheme
@@ -346,8 +347,8 @@ internal fun artKind(hasLogo: Boolean, hasThumb: Boolean, hasPoster: Boolean): A
  * Das Bild eines Titels (Apple `AvailableArtwork`): das Logo aus der Mediathek (eingepasst in 120 x 40, auf dem Handy 84 x 36), sonst ihr Miniaturbild
  * (78 x 44), sonst das Poster (30 x 44; aus der Mediathek, zuletzt das von Seerr aus der Mitteilung). Bis der Eintrag der Mediathek gefunden ist, steht
  * nichts da (kein Platzhalter, der danach die Form wechselt). Schmuck fuer die Bedienungshilfen: der Name steht daneben.
- * Was die Suche ergab, merkt sich die Seite (nicht bei jedem Aufbau der Karte neu). Ohne Treffer zeigt sie das Poster und fragt beim naechsten Aufbau
- * noch einmal: auch ein Aussetzer des Servers sieht so aus, und bis 1.2.128 blieb es danach bis zum Beenden der App beim Poster.
+ * Was die Suche ergab, merkt sich die Seite (nicht bei jedem Aufbau der Karte neu). Ohne Treffer zeigt sie das Poster und fragt beim naechsten Aufbau und
+ * wenn die App nachlaedt noch einmal: auch ein Aussetzer des Servers sieht so aus, und bis 1.2.128 blieb es danach bis zum Beenden der App beim Poster.
  */
 @Composable
 private fun AvailableArtwork(note: AppNotification) {
@@ -361,7 +362,8 @@ private fun AvailableArtwork(note: AppNotification) {
     val key = keyOf(note)
     var searched by remember(key) { mutableStateOf(found.containsKey(key)) }
     var item by remember(key) { mutableStateOf(found[key]) }
-    LaunchedEffect(key, c?.baseUrl) {
+    val refresh by LocalContentRefresh.current.collectAsState()
+    LaunchedEffect(key, c?.baseUrl, refresh) {
         if (item == null && c != null) {
             item = try {
                 c.itemByTmdb(note.tmdbId, note.mediaType == "movie")
@@ -399,7 +401,9 @@ private fun LogoArt(url: String, compact: Boolean) {
     val maxW = if (compact) 84.dp else 120.dp
     val maxH = if (compact) 36.dp else 40.dp
     var image by remember(url) { mutableStateOf<Image?>(null) }
-    LaunchedEffect(url, maxW, maxH) {
+    val refresh by LocalContentRefresh.current.collectAsState()
+    LaunchedEffect(url, maxW, maxH, refresh) {
+        if (image != null) return@LaunchedEffect
         val request = ImageRequest.Builder(context).data(url).size(with(density) { maxW.roundToPx() }, with(density) { maxH.roundToPx() })
             .transformations(LogoTrim).build()
         image = (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image

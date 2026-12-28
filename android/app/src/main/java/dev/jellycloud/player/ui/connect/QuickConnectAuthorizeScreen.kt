@@ -57,6 +57,7 @@ import dev.jellycloud.player.core.StoredAccount
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcTheme
 import dev.jellycloud.player.design.JcType
+import dev.jellycloud.player.design.LocalContentRefresh
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.PrimaryButton
@@ -66,6 +67,10 @@ import dev.jellycloud.player.design.endsPrimaryWait
 import dev.jellycloud.player.ui.shell.loadInStack
 import dev.jellycloud.player.ui.shell.rememberPageScope
 import dev.jellycloud.player.ui.shell.retained
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -92,12 +97,17 @@ fun QuickConnectAuthorizeScreen(account: StoredAccount, client: JellyfinClient, 
     val action = remember { FocusRequester() } // was die Karte ausser dem Feld gerade bietet: "Bestätigen", "Fertig" oder "Erneut prüfen"
     val keyboard = LocalSoftwareKeyboardController.current
     loadInStack("quickConnect", authorizer) { authorizer.prepare() }
+    val refresh = LocalContentRefresh.current
+    LaunchedEffect(authorizer, refresh) { refresh.drop(1).collect { authorizer.catchUp() } }
     // Der Fokus der Fernbedienung bleibt in der Karte (bis 1.2.127 lag er nach dem Bestaetigen und bei ausgeschaltetem Quick Connect nirgends). Im Feld
-    // steht er, solange Ziffern fehlen: nach einer Meldung ginge dort die Tastatur auf und laege ueber ihr
-    LaunchedEffect(view.phase) {
-        withFrameNanos { }
-        val next = if (view.phase == QuickConnect.Phase.READY && !QuickConnect.isComplete(view.code)) input else action
-        runCatching { next.requestFocus() }
+    // steht er, solange Ziffern fehlen: nach einer Meldung ginge dort die Tastatur auf und laege ueber ihr. Er folgt der Maske selbst, nicht ihren Bildern:
+    // lehnt ein naher Server den Code ab, bevor eines das Bestaetigen zeigt, bliebe er sonst im Feld
+    LaunchedEffect(authorizer) {
+        authorizer.view.map { it.phase }.distinctUntilChanged().collectLatest { phase ->
+            withFrameNanos { }
+            val next = if (phase == QuickConnect.Phase.READY && !QuickConnect.isComplete(authorizer.code)) input else action
+            runCatching { next.requestFocus() }
+        }
     }
     Column(
         modifier.widthIn(max = 480.dp).fillMaxWidth().background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(20.dp),

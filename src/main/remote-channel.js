@@ -8,7 +8,7 @@
  * - WebSocket `/socket?deviceId=...` mit dem Kopf Authorization (der eingebaute Client von Node in Electron erlaubt Kopfzeilen; geprueft fuer E14); nie das
  *   Token in der Adresse.
  * - ForceKeepAlive: Lebenszeichen in der halben Frist. Abbruch: neu nach 5 s, bei wiederholtem Scheitern nach 10, 20, 40, dann alle 60 s; stand eine Verbindung,
- *   beginnt die Folge von vorn.
+ *   beginnt die Folge von vorn. Antwortet der Server vorher wieder (Verbindungspruefung), gleich (serverAnswers).
  * - Nur Stop, Pause, Unpause, PlayPause (Ereignis "command"); alles andere und Unlesbares wird uebergangen.
  * Grenzen: kein Proxy des Systems und keine Ausnahme fuer selbst signierte Zertifikate (dann bleibt die Sitzung nicht steuerbar und wird nirgends angeboten).
  *
@@ -69,16 +69,7 @@ class RemoteChannel extends EventEmitter {
     this.client = null;
     clearTimeout(this.retryTimer);
     this.retryTimer = null;
-    this._stopPulse();
-    const s = this.socket;
-    this.socket = null;
-    if (s) {
-      try {
-        s.close(1000);
-      } catch {
-        /* schon zu */
-      }
-    }
+    this._dropSocket();
     if (client && this.mediaControl) Promise.resolve(client.postCapabilities({ mediaControl: false })).catch(() => null);
   }
 
@@ -122,9 +113,34 @@ class RemoteChannel extends EventEmitter {
     this.failures = connected ? 0 : this.failures + 1;
     clearTimeout(this.retryTimer);
     this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
       if (mine === this.generation && this.client) this._connect(mine);
     }, this.retryDelay(this.failures));
     this.retryTimer.unref?.();
+  }
+
+  /**
+   * Der Server antwortet: ein Kanal, der auf seinen naechsten Versuch wartet, verbindet sich gleich. back: er war weg und ist wieder da; dann beginnt auch eine
+   * Verbindung neu, die noch zu stehen scheint (ohne Abschied des Servers merkt sie dessen Ausfall lange nicht).
+   */
+  serverAnswers({ back = false } = {}) {
+    if (!this.client || !(back || this.retryTimer)) return;
+    if (back) this.failures = 0;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this._dropSocket();
+    this._connect(this.generation);
+  }
+
+  _dropSocket() {
+    this._stopPulse();
+    const s = this.socket;
+    this.socket = null; // zuerst: das Ende dieser Verbindung ist kein Abbruch
+    try {
+      s?.close(1000);
+    } catch {
+      /* schon zu */
+    }
   }
 
   /** Lebenszeichen in der halben Frist des Servers, sofort das erste. */

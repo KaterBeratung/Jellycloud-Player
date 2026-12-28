@@ -27,8 +27,9 @@ function withoutAccessToken(url) {
 
 /**
  * Fehler von Jellyfin. code: "OFFLINE" (Server nicht erreicht), "TIMEOUT" (keine Antwort in der Frist), "NOT_JELLYFIN" (etwas anderes antwortet, etwa die
- * Anmeldeseite eines WLANs), bei der Adresspruefung auch "ADDRESS" (die eingegebene Adresse stimmt nicht) und "CERTIFICATE" (das Zertifikat des Servers gilt
- * nicht), sonst null; er geht als einziges Merkmal neben status ueber die IPC-Grenze und trennt in der Oberflaeche "nicht erreichbar" von einer Antwort.
+ * Anmeldeseite eines WLANs), "MOVED" (die App benutzt inzwischen die andere Adresse, whileUsed), bei der Adresspruefung auch "ADDRESS" (die eingegebene Adresse
+ * stimmt nicht) und "CERTIFICATE" (das Zertifikat des Servers gilt nicht), sonst null; er geht als einziges Merkmal neben status ueber die IPC-Grenze und trennt
+ * in der Oberflaeche "nicht erreichbar" von einer Antwort.
  */
 class JellyfinError extends Error {
   constructor(message, { status = 0, body = null, code = null } = {}) {
@@ -256,6 +257,29 @@ class JellyfinClient {
     this.deviceName = (opts.deviceName ?? (os ? os.hostname() : 'Web')).replace(/[^\x20-\x7e]/g, '?').replace(/"/g, "'");
     this.fetch = opts.fetch ?? globalThis.fetch;
     this.logoutTimeoutMs = 4000; // Zeitgrenze fuer das Abmelden beim Server (die uebrigen Anfragen: 20 s)
+    this.waiting = new Set(); // was gerade auf eine Antwort wartet (whileUsed)
+  }
+
+  /**
+   * Fragt etwas (run bekommt das Signal zum Abbrechen), solange die App diese Verbindung benutzt. Antwortet der Server unter seiner anderen Adresse (leave),
+   * endet das Warten hier sofort mit dem Code MOVED, und dieselbe Frage geht dort noch einmal (connection.js carriedOn); sonst stuende eine Seite bis zum Ende
+   * der Frist. Nur fuer Lesendes: eine Aenderung kann schon angekommen sein.
+   */
+  async whileUsed(run) {
+    const ctrl = new AbortController();
+    this.waiting.add(ctrl);
+    try {
+      return await run(ctrl.signal);
+    } catch (e) {
+      throw ctrl.signal.aborted ? new JellyfinError(say('Der Server antwortet unter einer anderen Adresse', 'The server responds at a different address'), { code: 'MOVED' }) : e;
+    } finally {
+      this.waiting.delete(ctrl);
+    }
+  }
+
+  /** Die App gibt diese Verbindung auf (backend.js checkServer): von hier kommt nichts mehr. */
+  leave() {
+    for (const ctrl of this.waiting) ctrl.abort();
   }
 
   /** Anmeldung einer Anfrage. Ohne Angabe im Namen dieser App, sonst in dem eines anderen Geraets, das dasselbe Token benutzt (reportStopped). */
@@ -280,6 +304,7 @@ class JellyfinClient {
   }
 
   async request(method, path, { query, body, signal, timeout = 20000, redirect, as } = {}) {
+    if (method === 'GET' && !signal) return this.whileUsed((stop) => this.request(method, path, { query, signal: stop, timeout, redirect, as }));
     // no-store: der Server gibt nichts zum Aufheben mit; gemerkt haette sich Chromium nur eine Weiterleitung, auch eine laengst aufgehobene (http.js locate)
     const init = { method, headers: { Authorization: this.authHeader(as), Accept: 'application/json' }, cache: 'no-store', signal, redirect };
     if (body !== undefined) {
@@ -534,12 +559,8 @@ class JellyfinClient {
   }
 
   async getSimilar(id, limit = 12) {
-    try {
-      const r = await this.request('GET', `/Items/${id}/Similar`, { query: { userId: this.userId, limit, fields: LIST_FIELDS } });
-      return r.Items ?? [];
-    } catch {
-      return [];
-    }
+    const r = await this.request('GET', `/Items/${id}/Similar`, { query: { userId: this.userId, limit, fields: LIST_FIELDS } });
+    return r.Items ?? [];
   }
 
   // ---------- Top 10 (src/shared/rankings.js; nur fuer die Rueckseite, nicht aus der Oberflaeche aufrufbar) ----------
@@ -866,9 +887,10 @@ class JellyfinClient {
   }
 
   // ---------- Wiedergabe ----------
-  /** forceTranscode: Direct Play und Direct Stream ausschliessen (Rueckfall, wenn die Datei so nicht abspielbar war). */
+  /** forceTranscode: Direct Play und Direct Stream ausschliessen (Rueckfall, wenn die Datei so nicht abspielbar war). Trotz POST nur eine Frage (whileUsed). */
   getPlaybackInfo(id, { deviceProfile, startTicks = 0, maxBitrate, mediaSourceId, audioIndex, subtitleIndex, enableTranscoding = true, forceTranscode = false } = {}) {
-    return this.request('POST', `/Items/${id}/PlaybackInfo`, {
+    return this.whileUsed((signal) => this.request('POST', `/Items/${id}/PlaybackInfo`, {
+      signal,
       body: {
         UserId: this.userId,
         StartTimeTicks: startTicks,
@@ -884,7 +906,7 @@ class JellyfinClient {
         AllowAudioStreamCopy: true,
         DeviceProfile: deviceProfile
       }
-    });
+    }));
   }
 
   // Meldungen laufen im Hintergrund und duerfen die Bedienung nie aufhalten: kurze Zeitgrenze, Fehler werden verschluckt. Nur das Ende meldet seinen Fehler:

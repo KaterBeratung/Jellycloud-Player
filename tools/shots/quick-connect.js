@@ -323,6 +323,8 @@ module.exports = async (ctx) => {
   await ctx.wait(200);
   await ctx.run(`delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange'))`);
   check('Rueckkehr in die App: die Verbindung wird geprueft (/Users/Me)', await (async () => { const end = Date.now() + 4000; while (Date.now() < end) { if (state.log.filter((l) => l.at === '/Users/Me').length > meBefore) return true; await ctx.wait(80); } return false; })());
+  // Ab hier ruht der Takt der App (connection.js: 10 s nach jeder Pruefung), damit nur die Rueckkehr und der Klick etwas bewirken; outage-return.js prueft ihn
+  await ctx.run(`(() => { const real = (window.__realTimeout = window.setTimeout); window.setTimeout = (fn, ms, ...rest) => (ms === 10000 ? 0 : real(fn, ms, ...rest)); })()`);
   await stop();
   await ctx.run(`Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange'))`);
   await ctx.wait(200);
@@ -338,6 +340,7 @@ module.exports = async (ctx) => {
   await listen();
   await click('.start-status .ps-action .btn');
   check('Server wieder da, "Erneut versuchen": die App steht', await waitFor(`!!document.querySelector('.topbar') && !document.querySelector('.start-status')`, 10000));
+  await ctx.run(`void (window.setTimeout = window.__realTimeout)`);
 
   // Abgelaufene Anmeldung bei der Rueckkehr: die Anmeldung erscheint (wie bei jedem 401)
   await ctx.wait(800);

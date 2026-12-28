@@ -4,7 +4,7 @@
 // (JellycloudTests/ProfileLimitAndCheckTests.swift, 3 Tests) und die Regeln der Rueckseite (src/shared/backend.js) gegen einen kleinen Ersatzserver.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createBackend, withDeadline, CHECK_TIMEOUT_MS } = require('../src/shared/backend');
+const { createBackend, withDeadline } = require('../src/shared/backend');
 const { ConfigCore, MAX_PROFILES } = require('../src/shared/config-core');
 const { memoryIo } = require('../src/shared/notifications');
 
@@ -24,7 +24,8 @@ const aborted = (signal) => new Promise((_, reject) => signal?.addEventListener(
 /**
  * Ersatzserver hinter fetch. Hosts: jf.test (Server "srv"), jf2.test (DERSELBE Server unter anderer Adresse), other.test (ein anderer Server).
  * Tokens gelten auf dem Server, der sie ausgegeben hat; wie Jellyfin meldet er bei jeder Anmeldung die aeltere desselben Kontos mit derselben
- * Geraetekennung ab. Schalter: down (Hosts ohne Netz), silent (Hosts, die nie antworten), hold (Pfad => Versprechen, auf das die Antwort wartet),
+ * Geraetekennung ab. Schalter: down (Hosts ohne Netz), silent (Hosts, die nie antworten), asleep (Host => Versprechen: er antwortet erst danach; hanging zaehlt, was
+ * solange an ihm haengt), hold (Pfad => Versprechen, auf das die Antwort wartet),
  * redirect (Host unter http => Ziel, mit 301), cookieFollows (die Kopfzeile Cookie geht dabei mit), gate (Hosts, vor denen ein Zugang jede Anfrage mit 401 und
  * einer Webseite ablehnt), hangMe (/Users/Me antwortet nie), qc (Quick Connect), tokens (gueltige Anmeldungen je Server).
  */
@@ -36,13 +37,18 @@ function fakeNet() {
   const logins = new Map(); // Server, Konto und Geraet => gueltiges Token
   let count = 0;
   // seerrDenied: dort gilt keine Sitzung (ein anderes Seerr); seerrForeign: dort meldet die Sitzung ein anderes Konto; seerrIds: dort hat es eine andere Nummer
-  const net = { log: [], down: new Set(), silent: new Set(), hold: new Map(), redirect: new Map(), cookieFollows: false, gate: new Set(), hangMe: false, admin: false, qc: { enabled: true, answer: () => json(200, true) }, seerr: { up: true, session: true }, servers, tokens, seerrDenied: new Set(['seerr.other']), seerrForeign: new Set(), seerrIds: new Map() };
+  const net = { log: [], down: new Set(), silent: new Set(), asleep: new Map(), hanging: 0, hold: new Map(), redirect: new Map(), cookieFollows: false, gate: new Set(), hangMe: false, admin: false, qc: { enabled: true, answer: () => json(200, true) }, seerr: { up: true, session: true }, servers, tokens, seerrDenied: new Set(['seerr.other']), seerrForeign: new Set(), seerrIds: new Map() };
   net.fetch = async (url, init = {}) => {
     const u = new URL(url);
     const tok = /Token="([^"]+)"/.exec(init.headers?.Authorization ?? '')?.[1] ?? null;
     net.log.push({ method: init.method ?? 'GET', host: u.host, path: u.pathname, query: u.search, token: tok, cookie: init.headers?.Cookie ?? null });
     if (net.down.has(u.hostname)) throw new TypeError('fetch failed');
     if (net.silent.has(u.hostname)) return aborted(init.signal);
+    if (net.asleep.has(u.hostname)) {
+      net.hanging++;
+      await Promise.race([net.asleep.get(u.hostname), aborted(init.signal)]).finally(() => net.hanging--);
+      if (net.down.has(u.hostname)) throw new TypeError('fetch failed');
+    }
     if (net.gate.has(u.hostname)) return json(401, '<html>Anmelden</html>', { 'content-type': 'text/html' });
     if (u.protocol === 'http:' && net.redirect.has(u.hostname)) {
       // Wie Chromium: mit redirect "manual" kommt die 301 selbst an, sonst folgt der Abruf, und aus POST wird GET. Die Kopfzeile Cookie bleibt dabei zurueck, auch
@@ -102,10 +108,11 @@ function fakeNet() {
   return net;
 }
 
-function make({ checkTimeoutMs, isPlaying, notifyIo, onLeaving } = {}) {
+/** lateAnswerMs: so lange haelt eine offene Anfrage an die erste Adresse auch die Reihe der Tests auf; 30 s waeren zu viel. */
+function make({ checkTimeoutMs, lateAnswerMs = 3000, isPlaying, notifyIo, onLeaving } = {}) {
   const mem = memoryConfig();
   const net = fakeNet();
-  const backend = createBackend({ config: mem.config, fetch: net.fetch, appVersion: () => '1.2.7', locale: () => 'de-DE', deviceName: 'Test', ...(checkTimeoutMs ? { checkTimeoutMs } : {}), ...(isPlaying ? { isPlaying } : {}), notifyIo, onLeaving });
+  const backend = createBackend({ config: mem.config, fetch: net.fetch, appVersion: () => '1.2.7', locale: () => 'de-DE', deviceName: 'Test', lateAnswerMs, ...(checkTimeoutMs ? { checkTimeoutMs } : {}), ...(isPlaying ? { isPlaying } : {}), notifyIo, onLeaving });
   return { backend, mem, net, config: mem.config };
 }
 const login = (b, user, host = 'jf.test') => b.login({ url: `http://${host}`, username: user, password: 'pw' });
@@ -119,6 +126,17 @@ const hold = (net, path) => {
     release();
   };
 };
+/** Diese Hosts schlafen, bis die Rueckgabe gerufen wird; dann beantworten sie auch, was solange bei ihnen haengt. */
+const sleep = (net, ...hosts) => {
+  let wake;
+  const awake = new Promise((r) => (wake = r));
+  for (const h of hosts) net.asleep.set(h, awake);
+  return () => {
+    for (const h of hosts) net.asleep.delete(h);
+    wake();
+  };
+};
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Wartet, bis eine Anfrage an den Pfad eingegangen ist. */
 const asked = async (net, path) => {
   while (!calls(net, path).length) await new Promise((r) => setTimeout(r, 2));
@@ -148,7 +166,6 @@ test('Ein schon gemerktes Profil darf sich immer neu anmelden; Profile ueber dem
 });
 
 test('Verbindungspruefung: schnelle Antwort sofort, haengende Pruefung nach der Frist abgebrochen, ohne Wiederholung', async () => {
-  assert.equal(CHECK_TIMEOUT_MS, 30000);
   const start = Date.now();
   assert.equal(await withDeadline(2000, async () => 42), 42);
   assert.ok(Date.now() - start < 500);
@@ -536,6 +553,231 @@ test('Unterwegs, die Adresse daheim schweigt: "verbunden" sofort, statt vier Sek
   r = await running;
   assert.deepEqual([r.jellyfin.state, r.seerr.state], ['connected', 'connected']);
   assert.deepEqual([backend.client.baseUrl, backend.seerr.baseUrl], ['http://jf.test', 'http://seerr.test']);
+});
+
+// ---------- Eine Frist je Adresse, spaete Antwort der ersten ----------
+
+/** Anna mit Seerr; second: beide mit zweiter Adresse. Frist 80 ms. */
+async function signedIn(second, more = {}) {
+  const m = make({ checkTimeoutMs: 80, lateAnswerMs: 600, ...more });
+  await login(m.backend, 'anna');
+  const id = m.config.data.activeServerId;
+  await m.backend.seerrConnect({ url: 'http://seerr.test', username: 'anna', password: 'pw' });
+  if (second) {
+    await m.backend.profileAlternate({ id, url: 'http://jf2.test' });
+    await m.backend.seerrSetAlternate({ url: 'http://seerr2.test' });
+  }
+  await m.backend.streamingLimits(); // was nach der Anmeldung noch laeuft
+  m.net.log.length = 0;
+  return { ...m, id };
+}
+const FIRST = ['jf.test', 'seerr.test'];
+const states = (r) => [r.jellyfin.state, r.seerr.state];
+const used = (b) => [b.client.baseUrl, b.seerr.baseUrl];
+/** Wartet bei beiden Diensten auf die spaete Antwort. */
+const late = (b) => Promise.all(['jellyfin', 'seerr'].map((s) => b.settleConnection(s, true)));
+
+test('Eine Adresse, der Server braucht laenger als die Frist: "keine Antwort", aber die Anfrage bleibt offen; der Takt haengt sich an sie, und ihre Antwort zaehlt', async () => {
+  const { backend, net } = await signedIn(false);
+  let wake = sleep(net, ...FIRST);
+  assert.deepEqual(states(await backend.checkConnection()), ['unreachable', 'unreachable']);
+  const waiting = late(backend);
+  assert.deepEqual(states(await backend.checkConnection({ attach: true })), ['unreachable', 'unreachable'], 'sie schweigt noch');
+  assert.deepEqual([calls(net, '/Users/Me').length, calls(net, '/api/v1/status').length, net.hanging], [1, 1, 2], 'je Dienst eine einzige Anfrage');
+  wake();
+  const [jellyfin, seerr] = await waiting;
+  assert.deepEqual(jellyfin.jellyfin, { state: 'connected', isAdmin: false });
+  assert.deepEqual([seerr.seerr.state, seerr.seerr.user.id], ['connected', 7]);
+  assert.ok(!jellyfin.switched && !seerr.switched, 'die App ist schon an dieser Adresse');
+  assert.deepEqual(await late(backend), [null, null], 'nichts mehr offen');
+  // Antwortet er, waehrend der Takt fragt, hat es schon dessen Pruefung
+  wake = sleep(net, ...FIRST);
+  net.log.length = 0;
+  await backend.checkConnection();
+  const beat = backend.checkConnection({ attach: true });
+  await pause(20);
+  wake();
+  assert.deepEqual(states(await beat), ['connected', 'connected']);
+  assert.deepEqual([calls(net, '/Users/Me').length, calls(net, '/api/v1/status').length], [1, 1]);
+});
+
+test('Spaete Antwort auf dem Hinweg: nach dem Wechsel zur zweiten Adresse geht es mit ihr still zurueck zur ersten, ohne dort noch einmal zu fragen', async () => {
+  const { backend, net, config, id } = await signedIn(true);
+  const wake = sleep(net, ...FIRST);
+  const r = await backend.checkConnection();
+  assert.deepEqual([r.jellyfin.switched, r.seerr.switched], ['failover', 'failover']);
+  assert.deepEqual(used(backend), ['http://jf2.test', 'http://seerr2.test']);
+  const waiting = late(backend);
+  net.log.length = 0;
+  wake();
+  assert.deepEqual((await waiting).map((x) => x.switched), ['return', 'return']);
+  assert.deepEqual(used(backend), ['http://jf.test', 'http://seerr.test']);
+  assert.deepEqual([config.getServer(id).lastUrl, config.getSeerr().lastUrl], ['http://jf.test', 'http://seerr.test'], 'dort beginnt auch der naechste Start');
+  assert.deepEqual(net.log.filter((l) => l.host === 'jf.test' && l.path === '/Users/Me'), [], 'ihre Antwort genuegt');
+});
+
+test('Wechselt die App nach einem Ausfall die Adresse, endet das Warten an der bisherigen: eine Frage sofort mit MOVED, eine Aenderung wartet weiter, und die Pruefung auch', async () => {
+  const { backend, net } = await signedIn(true);
+  const wake = sleep(net, 'jf.test');
+  const { client } = backend;
+  const asking = [client.getViews(), client.getPlaybackInfo('film', {})].map((x) => x.then(() => 'ok', (e) => e.code));
+  let changed = false;
+  const change = client.setPlayed('film', true).catch(() => {}).then(() => (changed = true));
+  assert.equal((await backend.checkConnection({ seerr: false })).jellyfin.switched, 'failover');
+  assert.deepEqual(await Promise.all(asking), ['MOVED', 'MOVED']);
+  await pause(5);
+  assert.deepEqual([changed, net.hanging], [false, 2], 'es haengen noch: die Aenderung (sie kann angekommen sein) und /Users/Me der Pruefung');
+  const answer = backend.settleConnection('jellyfin', true);
+  wake();
+  assert.equal((await answer).switched, 'return');
+  await change;
+});
+
+test('Spaete Antwort auf dem Rueckweg: die App begann bei der zweiten, die erste wacht erst auf, waehrend sie nachsieht', async () => {
+  const { backend, net } = await signedIn(true);
+  for (const h of FIRST) net.down.add(h);
+  await backend.checkConnection();
+  net.down.clear();
+  const wake = sleep(net, ...FIRST);
+  assert.deepEqual(states(await backend.checkConnection()), ['connected', 'connected']);
+  assert.deepEqual(await Promise.all(['jellyfin', 'seerr'].map((s) => backend.settleConnection(s))), [null, null]);
+  const waiting = late(backend);
+  wake();
+  assert.deepEqual((await waiting).map((x) => [x.switched, (x.jellyfin ?? x.seerr).state]), [['return', 'connected'], ['return', 'connected']]);
+  assert.deepEqual(used(backend), ['http://jf.test', 'http://seerr.test']);
+});
+
+test('Ein neuer Anlass wartet nicht auf die offene Anfrage: er fragt selbst und loest sie ab, auch die, an der gerade der Takt haengt', async () => {
+  const { backend, net } = await signedIn(false);
+  net.asleep.set('jf.test', new Promise(() => {})); // ein Netz, das es nicht mehr gibt: von dort kommt nie etwas
+  net.asleep.set('seerr.test', new Promise(() => {}));
+  await backend.checkConnection();
+  const waiting = late(backend);
+  const beat = backend.checkConnection({ attach: true });
+  net.asleep.clear();
+  const t0 = Date.now();
+  assert.deepEqual(states(await backend.checkConnection()), ['connected', 'connected']);
+  assert.ok(Date.now() - t0 < 60, 'sofort, nicht erst nach der Frist');
+  assert.equal(net.hanging, 0, 'die abgeloesten Anfragen sind abgebrochen');
+  assert.deepEqual(states(await beat), ['connected', 'connected'], 'der Takt bekommt die neue Antwort');
+  assert.deepEqual((await waiting).filter((x) => x?.switched), []);
+});
+
+test('Spaete Antwort: waehrend der Wiedergabe kein Rueckweg (danach schon), nach einem Profilwechsel keiner, und ein Fehler oder ein anderer Server zaehlen nicht', async () => {
+  let playing = false;
+  const { backend, net } = await signedIn(true, { isPlaying: () => playing });
+  const failover = async () => {
+    const wake = sleep(net, 'jf.test');
+    assert.equal((await backend.checkConnection({ seerr: false })).jellyfin.switched, 'failover');
+    return [wake, backend.settleConnection('jellyfin', true)];
+  };
+  let [wake, waiting] = await failover();
+  playing = true;
+  wake();
+  assert.equal(await waiting, null);
+  assert.equal(backend.client.baseUrl, 'http://jf2.test', 'der Stream haengt an der Adresse, mit der er begann');
+  playing = false;
+  assert.equal((await backend.settleConnection('jellyfin')).switched, 'return', 'nach der Wiedergabe sieht ein neuer Anlass nach');
+  // Ein anderer Server unter der ersten Adresse, dann ein Fehler
+  for (const [change, undo] of [[() => (net.servers['jf.test'] = 'srv-other'), () => (net.servers['jf.test'] = 'srv')], [() => net.down.add('jf.test'), () => net.down.clear()]]) {
+    [wake, waiting] = await failover();
+    change();
+    wake();
+    assert.equal(await waiting, null);
+    assert.equal(backend.client.baseUrl, 'http://jf2.test');
+    undo();
+    await backend.settleConnection('jellyfin');
+  }
+  // Mit nur einer Adresse ebenso
+  const one = await signedIn(false);
+  wake = sleep(one.net, 'jf.test');
+  await one.backend.checkConnection({ seerr: false });
+  waiting = one.backend.settleConnection('jellyfin', true);
+  one.net.servers['jf.test'] = 'srv-other';
+  wake();
+  assert.equal(await waiting, null);
+  [wake, waiting] = await failover();
+  await login(backend, 'bert', 'other.test');
+  wake();
+  assert.equal(await waiting, null);
+  assert.equal(backend.client.baseUrl, 'http://other.test');
+});
+
+test('Spaete Antwort von Seerr mit einem fremden Konto zaehlt nicht: Adresse, Sitzung und Benutzer bleiben, mit zwei Adressen und mit einer', async () => {
+  for (const second of [true, false]) {
+    const { backend, net } = await signedIn(second);
+    await backend.seerrCheck();
+    const before = [backend.seerrUser.id, second ? 'http://seerr2.test' : 'http://seerr.test', 'SID-anna'];
+    const wake = sleep(net, 'seerr.test');
+    assert.equal((await backend.seerrCheck()).seerr.state, second ? 'connected' : 'unreachable');
+    const waiting = backend.settleConnection('seerr', true);
+    net.seerrForeign.add('seerr.test');
+    wake();
+    assert.equal(await waiting, null);
+    assert.deepEqual([backend.seerrUser?.id, backend.seerr?.baseUrl, backend.seerr?.cookie], before);
+  }
+});
+
+test('Die Sitzung von Seerr geht erst hinaus, wenn unter der Adresse ein Seerr geantwortet hat', async () => {
+  const { backend, net } = await signedIn(false);
+  assert.equal((await backend.seerrCheck()).seerr.state, 'connected');
+  assert.deepEqual(net.log.filter((l) => l.host === 'seerr.test').map((l) => [l.path, l.cookie]), [['/api/v1/status', null], ['/api/v1/auth/me', 'connect.sid=SID-anna']]);
+});
+
+test('Seerr wird getrennt, waehrend die Pruefung auf es wartet: ihr Ergebnis gilt dem neuen Stand, nicht der alten Sitzung', async () => {
+  const { backend, net } = await signedIn(false);
+  sleep(net, 'seerr.test');
+  const running = backend.seerrCheck();
+  const waiting = backend.settleConnection('seerr', true);
+  await backend.seerrDisconnect();
+  assert.equal((await running).seerr.state, 'none');
+  assert.equal(await waiting, null);
+});
+
+test('Die Frist gilt fuer alle Fragen an eine Adresse zusammen; schweigen beide Adressen, dauert die Pruefung zwei', async () => {
+  const { backend, net } = await signedIn(false);
+  // Jede einzelne Antwort bliebe unter der Frist: Kennung nach der Ablehnung, Anmeldung nach dem Stand
+  net.tokens.srv.clear();
+  net.hold = { get: (path) => pause({ '/Users/Me': 50, '/System/Info/Public': 50, '/api/v1/status': 50, '/api/v1/auth/me': 50 }[path] ?? 0) };
+  let t0 = Date.now();
+  assert.deepEqual(states(await backend.checkConnection()), ['unreachable', 'unreachable']);
+  assert.ok(Date.now() - t0 < 140, `${Date.now() - t0} ms`);
+  const two = await signedIn(true);
+  for (const h of [...FIRST, 'jf2.test', 'seerr2.test']) two.net.silent.add(h);
+  t0 = Date.now();
+  assert.deepEqual(states(await two.backend.checkConnection()), ['unreachable', 'unreachable']);
+  const took = Date.now() - t0;
+  assert.ok(took >= 155 && took < 300, `${took} ms`);
+});
+
+test('Antwortete unter der Adresse ein anderer Server oder ein Zugang davor, weist sich der Server beim naechsten Mal zuerst aus; das Token bekommt nur der eigene', async () => {
+  for (const [strange, own] of [
+    [(net) => (net.servers['jf.test'] = 'srv-other'), (net) => (net.servers['jf.test'] = 'srv')],
+    [(net) => net.gate.add('jf.test'), (net) => net.gate.clear()]
+  ]) {
+    const { backend, net } = await signedIn(false);
+    strange(net);
+    assert.equal((await backend.checkConnection({ seerr: false })).jellyfin.state, 'unreachable');
+    net.log.length = 0;
+    for (let i = 0; i < 2; i++) assert.equal((await backend.checkConnection({ seerr: false, attach: true })).jellyfin.state, 'unreachable');
+    assert.deepEqual(net.log.map((l) => [l.path, l.token]), [['/System/Info/Public', null], ['/System/Info/Public', null]]);
+    own(net);
+    net.log.length = 0;
+    assert.equal((await backend.checkConnection({ seerr: false, attach: true })).jellyfin.state, 'connected');
+    await backend.checkConnection({ seerr: false });
+    assert.deepEqual(net.log.map((l) => l.path), ['/System/Info/Public', '/Users/Me', '/Users/Me'], 'danach wieder nur eine Frage');
+  }
+});
+
+test('Seerr laeuft nach einem Ausfall unter seiner zweiten Adresse: wer jetzt nach den Top 10 fragt, fragt dort, statt auf die Frage an die erste zu warten', async () => {
+  const { backend, net } = await signedIn(true);
+  const wake = sleep(net, 'seerr.test');
+  const old = backend.topTen({ window: 'week' }).catch((e) => e.code);
+  assert.equal((await backend.seerrCheck()).seerr.switched, 'failover');
+  await backend.topTen({ window: 'week' }).catch(() => {});
+  assert.ok(net.log.some((l) => l.host === 'seerr2.test' && l.path.startsWith('/api/v1/discover/')));
+  wake();
+  assert.equal(await old, 'RANKINGS_STALE');
 });
 
 test('Ausfall der benutzten Adresse, und die Anmeldung gilt nicht mehr: die andere sagt es (statt "nicht erreichbar"), dort angemeldet bleibt es dasselbe Profil', async () => {

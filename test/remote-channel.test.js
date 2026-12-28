@@ -105,6 +105,32 @@ test('Abbruch: neuer Versuch, stand eine Verbindung, beginnt die Folge von vorn;
   await debug('refuse=0');
 });
 
+test('Der Server antwortet wieder: der Kanal verbindet sich gleich, statt seine Pause abzuwarten; nach einem Ausfall auch eine Verbindung, die noch zu stehen scheint', async () => {
+  state.log.length = 0;
+  const ch = track(new RemoteChannel({ retryDelay: () => 60000, mediaControl: false }));
+  const upgrades = () => logAt('socket:upgrade').length;
+  ch.serverAnswers({ back: true });
+  await wait(50);
+  assert.equal(upgrades(), 0, 'kein Kanal gewuenscht');
+  ch.open(client());
+  assert.ok(await until(() => upgrades() === 1 && ch.socket?.readyState === 1));
+  ch.serverAnswers();
+  await wait(50);
+  assert.equal(upgrades(), 1, 'er steht: nichts zu tun');
+  await debug('drop=1');
+  assert.ok(await until(() => ch.retryTimer), 'er wartet auf seinen naechsten Versuch');
+  ch.serverAnswers();
+  assert.ok(await until(() => upgrades() === 2 && ch.socket?.readyState === 1));
+  ch.serverAnswers({ back: true });
+  assert.ok(await until(() => upgrades() === 3 && logAt('socket:close').length === 2));
+  await wait(50);
+  assert.deepEqual([upgrades(), ch.retryTimer], [3, null], 'das Ende der alten ist kein Abbruch');
+  ch.close();
+  ch.serverAnswers({ back: true });
+  await wait(50);
+  assert.equal(upgrades(), 3, 'geschlossen bleibt geschlossen');
+});
+
 test('Ohne Anmeldung oder Adresse wird nichts geöffnet', async () => {
   state.log.length = 0;
   const ch = track(new RemoteChannel());

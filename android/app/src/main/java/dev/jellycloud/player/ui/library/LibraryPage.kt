@@ -124,7 +124,9 @@ fun LibraryTabPage(tab: MainTab) {
             model.refused(c, e)?.let { failed.value = ConnectionTrouble.pageError(it, title) }
         }
     }
-    LaunchedEffect(c) { if (views.value == null) load() }
+    // Fehlen sie noch, mit jedem Nachladen der App noch einmal: bis 1.2.138 blieb der Reiter nach einem Aussetzer beim Fehler
+    val refresh by model.refresh.collectAsState()
+    LaunchedEffect(c, refresh) { if (views.value == null) load() }
     val own = Libraries.own(views.value, if (tab == MainTab.SHOWS) Libraries.Tab.SHOWS else Libraries.Tab.MOVIES)
     val library = Libraries.pick(own, selected.value)
     // "Entdecken" an Stelle der Bibliothek (Apple 116.13): nicht gemerkt, der Reiter oeffnet nach dem Start mit der Bibliothek

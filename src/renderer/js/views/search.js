@@ -1,6 +1,6 @@
 import { arrange, h, icon, tabStops, $ } from '../dom.js';
 import { t } from '../i18n.js';
-import { api } from '../api.js';
+import { api, seerrApi } from '../api.js';
 import { state } from '../state.js';
 import { askCards, card, pageStatus, refreshCards, retryLink, riseGrid, settleCards, showsCards } from '../ui.js';
 import { debounce } from '../utils.js';
@@ -174,7 +174,7 @@ export function searchView({ query }) {
   }
 
   // ---------- Suchen ----------
-  const seerrSearch = (q) => (state.seerr ? window.jc.seerrSearch(q).then((list) => ({ list }), (e) => ({ e })) : Promise.resolve({ list: [] }));
+  const seerrSearch = (q) => (state.seerr ? seerrApi.seerrSearch(q).then((list) => ({ list }), (e) => ({ e })) : Promise.resolve({ list: [] }));
   function takeSeerr(res, q) {
     if (res.e?.code === 'SEERR_STALE') return; // die Antwort gehoert zu einem vorigen Profil
     if (res.e) {

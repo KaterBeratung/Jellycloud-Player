@@ -1,6 +1,6 @@
 import { h, icon } from '../dom.js';
 import { t } from '../i18n.js';
-import { api } from '../api.js';
+import { api, seerrApi } from '../api.js';
 import { state } from '../state.js';
 import { sayExpired, seerrExpired } from '../seerr-status.js';
 import { pageError } from '../trouble.js';
@@ -115,7 +115,7 @@ export async function openIssueDialog(item) {
           err.hidden = true;
           const typeLabel = t(`issue.type.${TYPES.find((x) => x.id === chosen).key}`);
           try {
-            await window.jc.seerrIssue({ ...target, issueType: chosen, message: comment.value.trim(), fallbackMessage: t('issue.fallback', { type: typeLabel }) });
+            await seerrApi.seerrIssue({ ...target, issueType: chosen, message: comment.value.trim(), fallbackMessage: t('issue.fallback', { type: typeLabel }) });
             close();
             toast(t('issue.sent'));
           } catch (e) {

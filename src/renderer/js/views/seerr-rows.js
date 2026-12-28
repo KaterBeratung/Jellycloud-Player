@@ -4,6 +4,7 @@
 // abgelaufenen Anmeldung oder einer leeren Liste gibt es keine Reihe und keinen Hinweis (Entscheidung E8), bei einem Ausfall steht nur, was schon da war.
 // Die Startseite wartet nicht darauf.
 import { t, getLocale } from '../i18n.js';
+import { seerrApi } from '../api.js';
 import { row } from '../ui.js';
 import { savedAccount, seerrSession } from '../connection.js';
 import { knownMedia, loadMedia, mediaKey } from '../seerr-media.js';
@@ -72,7 +73,7 @@ const mediaOf = (req) => loadMedia(req).catch(() => savedRequests().find((r) => 
 /** Die juengsten eigenen Anfragen mit Titel und Plakat; ohne beides bleibt eine Karte ohne Bild. */
 async function loadMyRequests() {
   const [session, before] = [seerrSession(), forgets];
-  const page = await window.jc.seerrRequests({ scope: 'mine', skip: 0, take: HomeRows.MY_REQUESTS_LIMIT });
+  const page = await seerrApi.seerrRequests({ scope: 'mine', skip: 0, take: HomeRows.MY_REQUESTS_LIMIT });
   const list = await Promise.all((page?.requests ?? []).slice(0, HomeRows.MY_REQUESTS_LIMIT).map(async (req) => requestEntry(req, await mediaOf(req))));
   const owner = ownerOf(savedAccount());
   if (owner && complete(list) && session === seerrSession() && before === forgets) store.set(SAVED, { owner, list });
@@ -98,7 +99,7 @@ function requestPoster({ req, media }, index) {
 }
 
 /** Erste Seite einer Entdecken-Liste (HomeRows.DISCOVER). */
-const loadDiscover = (id) => window.jc.seerrDiscover({ path: HomeRows.DISCOVER[id].path, page: 1 }).then((p) => p.titles.slice(0, HomeRows.DISCOVER_LIMIT));
+const loadDiscover = (id) => seerrApi.seerrDiscover({ path: HomeRows.DISCOVER[id].path, page: 1 }).then((p) => p.titles.slice(0, HomeRows.DISCOVER_LIMIT));
 
 let halves = new Map(); // Kennung -> { key, list }: was "Entdecken" von einer Liste zuletzt bekam
 /** Eine Haelfte von "Entdecken"; antwortet Seerr nicht, die von vorhin, solange die Sitzung dieselbe ist. */
@@ -130,8 +131,8 @@ async function loadMixed() {
 /** Titel, Laden (whole: ist die Liste vollstaendig?) und Karten je Reihe. */
 const ROWS = {
   [HomeRows.MY_REQUESTS]: { title: () => t('home.myRequests'), load: loadMyRequests, whole: complete, render: requestPoster, href: '#/requests' },
-  [HomeRows.WATCHLIST]: { title: () => t('home.seerrWatchlist'), load: () => window.jc.seerrWatchlist() },
-  trending: { title: () => t('home.trending'), sub: () => t('home.trendingSub'), load: () => window.jc.seerrTrending(), cls: 'trend-row' },
+  [HomeRows.WATCHLIST]: { title: () => t('home.seerrWatchlist'), load: () => seerrApi.seerrWatchlist() },
+  trending: { title: () => t('home.trending'), sub: () => t('home.trendingSub'), load: () => seerrApi.seerrTrending(), cls: 'trend-row' },
   [HomeRows.DISCOVER_MIXED]: { title: () => t('home.seerrDiscover'), load: loadMixed },
   ...Object.fromEntries(
     Object.entries(HomeRows.DISCOVER).map(([id, d]) => [id, { title: () => t(`home.${id}`), load: () => loadDiscover(id), href: d.browse ? `#/discover/${d.mediaType}` : null }])

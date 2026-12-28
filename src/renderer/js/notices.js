@@ -1,13 +1,13 @@
 import { $ } from './dom.js';
 import { state } from './state.js';
-import { revisitSeerr } from './connection.js';
+import { seerrState } from './connection.js';
 
 /**
  * Mitteilungen in der Oberflaeche (Plan P17): die Zahl fuer den roten Punkt am Profil (app.js), und die Anlaesse des Abgleichs,
- * die nur die Seite kennt: bestaetigte Verbindung zu Seerr (Start, Profilwechsel, Rueckkehr in die App; Ereignis "seerr-confirmed" aus connection.js) und
- * der Takt der offenen App (jede Minute, solange das Fenster zu sehen ist). Antwortete Seerr zuletzt nicht, sieht der Takt stattdessen nach der Verbindung:
- * pruefte sie nur die Rueckseite, erfuehren die Seiten nichts davon. Weitere Anlaesse liegen in der Rueckseite (Reiter Anfragen, eigene Aktion) und in der Uebersicht
- * (Oeffnen). Erkennung, Ablage und Abstand stehen in src/shared/notifications.js; jede Aenderung meldet das Ereignis "notices-changed".
+ * die nur die Seite kennt: bestaetigte Verbindung zu Seerr (Start, Profilwechsel, Rueckkehr in die App, Seerr antwortet nach einem Ausfall wieder; Ereignis
+ * "seerr-confirmed" aus connection.js) und die Minute der offenen App (solange das Fenster zu sehen ist und Seerr antwortet). Weitere Anlaesse liegen in der
+ * Rueckseite (Reiter Anfragen, eigene Aktion) und in der Uebersicht (Oeffnen). Erkennung, Ablage und Abstand stehen in src/shared/notifications.js; jede
+ * Aenderung meldet das Ereignis "notices-changed".
  * Dazu (Plan P18) das Antippen einer Mitteilung des Systems: das Ziel wartet in der Huelle, bis die Oberflaeche bereit ist und es abholt.
  */
 const Notifications = window.JCNotifications;
@@ -52,7 +52,7 @@ export function installNotices() {
   window.jc.onNotifications?.((s) => take(s));
   document.addEventListener('seerr-confirmed', () => syncNotices());
   setInterval(() => {
-    if (state.loggedIn && document.visibilityState === 'visible') revisitSeerr(syncNotices);
+    if (state.loggedIn && document.visibilityState === 'visible' && seerrState() === 'connected') syncNotices();
   }, Notifications.INTERVAL_MS);
   // Mitteilungen des Systems (Plan P18): eine angetippte meldet sich (Windows, Android); ohne Meldung fragt die Seite bei der Rueckkehr in die App nach
   window.jc.onNotificationOpen?.(() => takeSystemOpen());

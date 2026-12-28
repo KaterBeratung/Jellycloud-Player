@@ -85,11 +85,8 @@ val LocalRetryFeedback = staticCompositionLocalOf<RetryFeedback?> { null }
 /** Handy und Tablet: der Grund eines vergeblichen Versuchs geht an die Kapsel ueber der Reiterleiste (`MainShell`). */
 val LocalRetryCapsule = staticCompositionLocalOf<((String) -> Unit)?> { null }
 
-/**
- * "Erneut versuchen" sieht auch unter der anderen Adresse des Servers nach (`AppModel.retryConnection`); wahr, wenn die Seiten danach von selbst neu laden.
- * null: das Profil hat keine zweite.
- */
-val LocalRetryConnection = staticCompositionLocalOf<(suspend () -> Boolean)?> { null }
+/** Um das Laden der Seite herum: "Erneut versuchen" sieht auch nach dem Server (`AppModel.retry`). Ohne App nur das Laden. */
+val LocalRetryConnection = staticCompositionLocalOf<suspend (suspend () -> String?) -> String?> { { load -> load() } }
 
 /** Ob der Hinweis an `place` noch vorn steht (Fernseher: sein Reiter gewaehlt, seine Seite oben). Ohne Navigation immer. */
 val LocalRetryStillThere = staticCompositionLocalOf<(RetryPlace) -> Boolean> { { true } }

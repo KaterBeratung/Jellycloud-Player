@@ -6,6 +6,7 @@ import { $ } from './dom.js';
  *   deactivate()      sie verschwindet aus dem Bild, bleibt aber stehen: Zeitgeber und Wiedergabe halten an
  *   activate()        sie ist wieder da
  *   refreshContent()  den Stand des Servers still nachladen (tellViews)
+ *   catchUp()         nur, was ausblieb, noch einmal: einen Teil holt die Seite gerade selbst nach (tellViews)
  *   showSection(...)  dieselbe Seite zeigt einen anderen ihrer Bereiche (Einstellungen, Verwaltung): sie bleibt stehen, statt neu zu entstehen
  *   seerrChanged()    bei Seerr hat sich etwas geaendert (tellViews)
  *   itemChanged(...)  der Stand eines Eintrags hat sich geaendert (actions.js)
@@ -98,9 +99,12 @@ export function refresh() {
 /** Die lebenden Ansichten: die sichtbare und die verlassenen (fuer Aenderungen am Stand eines Eintrags, actions.js itemStateChanged). */
 export const liveViews = () => [...(current ? [current] : []), ...kept.values()].map((page) => page.view);
 
-/** Sagt allen lebenden Ansichten Bescheid, die diese Methode haben: der sichtbaren gleich, einer verlassenen, sobald man zu ihr zurueckkehrt (dann einmal). */
-export function tellViews(method) {
-  current?.view[method]?.();
+/**
+ * Sagt allen lebenden Ansichten Bescheid, die diese Methode haben: der sichtbaren gleich, einer verlassenen, sobald man zu ihr zurueckkehrt (dann einmal).
+ * visible: false laesst die sichtbare aus.
+ */
+export function tellViews(method, { visible = true } = {}) {
+  if (visible) current?.view[method]?.();
   for (const page of kept.values()) page.due.add(method);
 }
 

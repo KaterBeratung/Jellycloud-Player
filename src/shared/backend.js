@@ -17,14 +17,13 @@
 
   /** Heimnetz und Bitratengrenze des Servers fuer diese Verbindung (Plan P21): zehn Minuten gemerkt, beim Wechsel des Servers oder Kontos verworfen. */
   const LIMITS_TTL_MS = Bitrate.HOME_TTL_MS;
-  /** Verbindungspruefung (wie die Apple-App, ConnectionCheck): EINE Frist je Dienst fuer die ganze Pruefung, danach Abbruch, keine Wiederholung. */
-  const CHECK_TIMEOUT_MS = 30 * 1000;
 
   /**
-   * Fuehrt work(signal) mit einer Frist aus: kommt die Antwort rechtzeitig, zaehlt sie sofort; sonst wird abgebrochen (signal) und ein Fehler mit
-   * code TIMEOUT geworfen. Es gibt keinen zweiten Versuch.
+   * Beginnt work(signal) mit einer Frist: kommt die Antwort rechtzeitig, zaehlt sie sofort; sonst wird abgebrochen (signal) und ein Fehler mit
+   * code TIMEOUT geworfen. Es gibt keinen zweiten Versuch. abort: vorher abbrechen.
+   * @returns {{run: Promise<any>, abort: () => void}}
    */
-  async function withDeadline(ms, work) {
+  function startWithin(ms, work) {
     const ctrl = new AbortController();
     let timer = null;
     const deadline = new Promise((_, reject) => {
@@ -33,12 +32,9 @@
         reject(Object.assign(new Error(say('Zeitüberschreitung', 'Timed out')), { code: 'TIMEOUT', status: 0 }));
       }, ms);
     });
-    try {
-      return await Promise.race([work(ctrl.signal), deadline]);
-    } finally {
-      clearTimeout(timer);
-    }
+    return { run: Promise.race([work(ctrl.signal), deadline]).finally(() => clearTimeout(timer)), abort: () => ctrl.abort() };
   }
+  const withDeadline = (ms, work) => startWithin(ms, work).run;
 
   /**
    * Stand eines Dienstes nach der Pruefung: connected, unauthorized (die Anmeldung gilt nicht mehr), unreachable (keine Antwort, kein Netz, Frist, ein
@@ -86,7 +82,8 @@
    *   Geraete erkennen daran die Art des Geraets (handoff.js deviceKind), auch wenn es "Wohnzimmer" heisst; ohne: "Jellycloud"
    * @param {() => object} [deps.extraState] weitere Felder fuer den Zustand der Oberflaeche (mpv, Updates, Plattform ...)
    * @param {(patch: object, settings: object) => void} [deps.onSettings] nach jeder Aenderung der Einstellungen (Autostart, Discord ...)
-   * @param {number} [deps.checkTimeoutMs] Frist der Verbindungspruefung je Dienst (nur in Tests kuerzer)
+   * @param {number} [deps.checkTimeoutMs] Frist einer Pruefung je Adresse (nur in Tests kuerzer)
+   * @param {number} [deps.lateAnswerMs] so lange zaehlt eine spaete Antwort der ersten Adresse (nur in Tests kuerzer)
    * @param {{read(name:string):string|null, write(name:string, text:string):void, remove(name:string):void, names():string[]}} [deps.notifyIo] Ablage der
    *   Mitteilungen je Profil und Seerr-Server (Windows: Dateien im Datenordner; Web und Handy: Schluessel im Speicher); ohne: nur im Speicher
    * @param {{read():string|null, write(text:string):void, remove():void}} [deps.rankingsIo] Ablage der zuletzt geladenen Top 10 (ein Platz, src/shared/
@@ -106,7 +103,7 @@
    * @param {(client: object) => Promise<void>|void} [deps.onLeaving] bevor sich ein Profil am Server abmeldet: was noch an seinem Zugang haengt, endet hier (die
    *   Uebertragung auf einen Fernseher); die Abmeldung wartet darauf
    */
-  function createBackend({ config, fetch, appVersion, locale, deviceName, clientName, extraState = () => ({}), onSettings = () => {}, checkTimeoutMs = CHECK_TIMEOUT_MS, notifyIo = null, rankingsIo = null, onNotifications = () => {}, systemNotify = null, connection = () => ({}), resolveHost = null, isPlaying = () => false, log = null, onClient = () => {}, onLeaving = () => {} }) {
+  function createBackend({ config, fetch, appVersion, locale, deviceName, clientName, extraState = () => ({}), onSettings = () => {}, checkTimeoutMs = Addresses.CHECK_MS, lateAnswerMs = Addresses.LATE_MS, notifyIo = null, rankingsIo = null, onNotifications = () => {}, systemNotify = null, connection = () => ({}), resolveHost = null, isPlaying = () => false, log = null, onClient = () => {}, onLeaving = () => {} }) {
     /** Eine Zeile ins Verbindungsprotokoll; ein Fehler dort aendert an der Verbindung nichts. */
     const note = (line) => {
       try {
@@ -149,7 +146,7 @@
     let seerrUser = null; // der angemeldete Seerr-Benutzer mit Rechten aus der letzten Pruefung (/auth/me); nur im Speicher
     let seerrEpoch = 0; // zaehlt jeden Wechsel der Seerr-Sitzung (Profil, Verbinden, Trennen): aeltere Pruefungen und Abfragen verfallen
     let seerrCuts = 0; // zaehlt "Trennen": eine Anmeldung, die davor begann, gilt danach nicht mehr
-    let seerrCheckRun = null; // laufende Pruefung von Seerr { epoch, run } (Verbindungspruefung und Einstellungen teilen sie)
+    let seerrCheckRun = null; // laufende Pruefung von Seerr { epoch, attach, run } (Verbindungspruefung und Einstellungen teilen sie)
     const foreignDropped = new Set(); // Profile, deren Sitzung als fremde verworfen wurde: der Grund bleibt bis zur neuen Anmeldung sichtbar
     let limits = null;
     let limitsAt = 0;
@@ -157,7 +154,9 @@
     let limitsNet = ''; // Netz, in dem `limits` entstand
     let lastLimit = null; // zuletzt gelesene Grenze des Servers (bit/s, null = keine): gilt weiter, wenn das Lesen scheitert
     const homeProbe = Bitrate.createNetworkMemo(); // antwortet die Heimadresse des Servers? je Netz zehn Minuten
-    let check = null; // laufende Verbindungspruefung { client, run }: ein zweiter Anlass waehrenddessen bekommt dieselbe (keine Doppelanfragen)
+    let check = null; // laufende Verbindungspruefung { client, attach, run }: ein zweiter Anlass waehrenddessen bekommt dieselbe (keine Doppelanfragen)
+    const open = new Map(); // offene Anfragen an die erste Adresse, je Profil (seine Kennung) und fuer Seerr ('seerr') hoechstens eine { asked, at, run, abort }
+    const doubted = new WeakSet(); // Verbindungen, unter deren Adresse zuletzt etwas anderes antwortete als der Server des Profils: er weist sich zuerst aus
     const located = new WeakSet(); // Verbindungen (Jellyfin und Seerr), deren Adresse schon gefragt ist, ob sie umleitet: je Verbindung einmal
     const atFirst = new WeakSet(); // Verbindungen am Ziel der ersten Adresse, das nicht an deren Stelle treten durfte (followRedirect): sie stehen schon dort
     let signIns = 0; // zaehlt Anmeldungen und ihr Abbrechen: wer nicht mehr die juengste ist, meldet niemanden mehr an
@@ -216,8 +215,58 @@
     const startUrl = (s) => Addresses.start(s.url, s.alternateUrl, s.lastUrl);
     /** Die Verbindung eines gemerkten Profils (config.getServer), mit seiner Anmeldung und der Geraetekennung, unter der sie geschah. */
     const clientFor = (s, baseUrl = startUrl(s)) => newClient({ baseUrl, token: s.token, userId: s.userId, deviceId: s.deviceId });
-    /** Frist der Verbindungspruefung: mit zweiter Adresse kurz (8 s), dann kommt gleich die andere an die Reihe. */
-    const checkMs = (alternate) => (alternate ? Math.min(checkTimeoutMs, Addresses.CHECK_MS) : checkTimeoutMs);
+
+    // ---------- Eine Adresse fragen ----------
+    /** Wartet auf die offene Anfrage; loest eine neue sie ab, auf deren Antwort. Verbraucht ist sie erst mit take. */
+    async function answered(key) {
+      const mine = open.get(key);
+      try {
+        return { mine, answer: await mine.run };
+      } catch (e) {
+        if (open.get(key) === mine) open.delete(key);
+        if (open.has(key)) return answered(key);
+        throw e;
+      }
+    }
+    const take = (key, { mine, answer }) => {
+      if (open.get(key) === mine) open.delete(key);
+      return answer;
+    };
+    function dropOpen(key) {
+      open.get(key)?.abort();
+      open.delete(key);
+    }
+
+    /**
+     * Fragt eine Adresse (work) und wartet eine Frist lang auf sie; danach heisst es "keine Antwort" (TIMEOUT). Nur an die ERSTE Adresse eines Profils laeuft die
+     * Anfrage dann weiter: ein Server, der erst aufwacht oder immer langsam ist, antwortete sonst nie (lateAnswer). Offen ist je Dienst und Profil
+     * hoechstens eine.
+     * @param {string|null} key die erste Adresse: wessen Anfrage es ist (open); null: jede andere, dann endet die Anfrage mit der Frist
+     * @param {string} asked Adresse und Anmeldung, mit der gefragt wird
+     * @param {boolean} attach haengt sich an eine offene Anfrage (der Takt, ein Fehler). Jeder andere Anlass fragt neu und loest sie ab: sie kann noch an einem
+     *   Netz haengen, das es nicht mehr gibt
+     */
+    async function askAddress(key, asked, attach, work) {
+      if (!key) return withDeadline(checkTimeoutMs, work);
+      const old = open.get(key);
+      if (!attach || old?.asked !== asked) {
+        const mine = { asked, at: Date.now(), ...startWithin(lateAnswerMs, work) };
+        open.set(key, mine);
+        old?.abort();
+      }
+      return take(key, await withDeadline(checkTimeoutMs, () => answered(key)));
+    }
+
+    /**
+     * Die spaete Antwort der ersten Adresse (askAddress); null: keine offen, oder sie scheiterte. Es zaehlt nur eine, die gelingt: ist an einem Server, der immer
+     * laenger als die Frist braucht, die Anmeldung abgelaufen, heisst er weiter "nicht erreichbar", bis er einmal rechtzeitig antwortet.
+     */
+    async function lateAnswer(key) {
+      const mine = open.get(key);
+      if (!mine || Date.now() - mine.at > lateAnswerMs) return null;
+      return answered(key).then((r) => take(key, r), () => null);
+    }
+
     const playing = () => {
       try {
         return isPlaying() === true;
@@ -246,6 +295,7 @@
       seerrEpoch++;
       seerrUser = null;
       seerrCheckRun = null;
+      dropOpen('seerr');
       rankings.reset(); // die Top 10 des vorigen Profils oder Seerr gelten nicht mehr
       seerrAccount = s ? { url: s.url, userName: s.userName, jellyfinUserId: s.jellyfinUserId, userId: s.userId, alternateUrl: s.alternateUrl || '' } : null;
       // Mit zweiter Adresse beginnt die Verbindung unter der, die zuletzt antwortete
@@ -274,7 +324,7 @@
       const s = seerr;
       if (!s || !notices.active || !notices.preferences.enabled) return [];
       if (!seerrUser) {
-        const r = await checkSeerr().catch(() => null);
+        const r = await checkSeerr(true).catch(() => null);
         if (r?.state !== 'connected' || s !== seerr) return [];
       }
       return notices.sync({ seerr: s, user: seerrUser, force, own });
@@ -411,61 +461,66 @@
       return { ...publicState(), otherAccount };
     }
 
+    /** Offene Anfrage an die erste Adresse des Seerr (askAddress); jede andere Adresse hat keine. */
+    const seerrKey = (url) => (Addresses.same(url, seerrAccount.url) ? 'seerr' : null);
+
+    /** Seerr meldete unter der Adresse von s das Konto me: gehoert es zum Profil, gelten Nummer, Rechte und Adresse, sonst geht die Sitzung. */
+    function tookSeerr(s, me) {
+      if (!ownsSeerr(me)) {
+        s.logout();
+        foreignDropped.add(config.data.activeServerId);
+        config.dropSeerrSession();
+        forgetSeerrAccount(config.data.activeServerId, seerrAccount.url);
+        buildSeerr();
+        return { state: 'unauthorized', reason: 'foreign' };
+      }
+      if (!seerrAccount.userId) {
+        // Eintrag aus einer aelteren Version: ab jetzt ist die Nummer des Kontos bekannt
+        config.learnSeerrUser(me.id);
+        seerrAccount = { ...seerrAccount, userId: me.id };
+      }
+      seerrUser = { id: me.id, displayName: me.displayName, permissions: me.permissions };
+      if (s === seerr) config.setSeerrLast(config.data.activeServerId, s.baseUrl);
+      return { state: 'connected', user: { ...seerrUser } };
+    }
+
     /**
-     * Prueft das Seerr des aktiven Profils: /status (erreichbar?) und /auth/me (Sitzung gueltig, welches Konto, welche Rechte?) unter EINER Frist.
+     * Prueft das Seerr des aktiven Profils: /status (erreichbar?) und /auth/me (Sitzung gueltig, welches Konto, welche Rechte?) unter EINER Frist je Adresse.
      * Meldet Seerr ein anderes Konto als das, mit dem sich das Profil angemeldet hat (fremde Sitzung), wird die Sitzung bei Seerr abgemeldet und verworfen,
      * mit allem, was von Seerr gemerkt war; Adresse und Konto bleiben fuer "Erneut anmelden". Netzfehler und eine abgelaufene Anmeldung loeschen nichts.
+     * @param {boolean} [attach] haengt sich an eine offene Anfrage (askAddress)
      * @returns {Promise<{state:'none'|'connected'|'unauthorized'|'unreachable'|'failed', detail?:string, reason?:string, user?:object, switched?:'redirect'|'failover', address?:string}>}
      *   switched: Seerr antwortet jetzt unter einer anderen Adresse (`address`); 'redirect' heisst, sie steht an der Stelle der alten. reason 'moved': die Adresse
      *   fuehrt zu einem Seerr auf einem anderen Rechner (detail), und dorthin geht die Sitzung nicht mit
      */
-    function checkSeerr() {
+    function checkSeerr(attach = false) {
       const epoch = seerrEpoch;
-      if (seerrCheckRun?.epoch === epoch) return seerrCheckRun.run;
+      if (seerrCheckRun?.epoch === epoch && (attach || !seerrCheckRun.attach)) return seerrCheckRun.run;
       const account = seerrAccount;
       const owner = config.data.activeServerId;
       /** Eine Pruefung unter der Adresse von s; stale: inzwischen eine andere Sitzung (deren Stand zaehlt). */
       const pass = async (s) => {
-        let me;
-        try {
-          me = await withDeadline(checkMs(account.alternateUrl), async (signal) => {
-            await s.request('GET', '/status', { signal, timeout: checkTimeoutMs });
-            return s.me({ signal, timeout: checkTimeoutMs });
-          });
-        } catch (e) {
-          return serviceState(e);
-        }
+        const o = { timeout: lateAnswerMs };
+        const answer = await askAddress(seerrKey(s.baseUrl), `${s.baseUrl}|${s.cookie}`, attach, async (signal) => {
+          await seerrClient(s.baseUrl).request('GET', '/status', { signal, ...o }); // ohne die Sitzung: noch steht nicht fest, wer dort antwortet
+          return { url: s.baseUrl, me: await s.me({ signal, ...o }) };
+        }).catch(serviceState);
         if (epoch !== seerrEpoch) return { stale: true };
-        if (!ownsSeerr(me)) {
-          s.logout();
-          foreignDropped.add(config.data.activeServerId);
-          config.dropSeerrSession();
-          forgetSeerrAccount(config.data.activeServerId, seerrAccount.url);
-          buildSeerr();
-          return { state: 'unauthorized', reason: 'foreign' };
-        }
-        if (!seerrAccount.userId) {
-          // Eintrag aus einer aelteren Version: ab jetzt ist die Nummer des Kontos bekannt
-          config.learnSeerrUser(me.id);
-          seerrAccount = { ...seerrAccount, userId: me.id };
-        }
-        seerrUser = { id: me.id, displayName: me.displayName, permissions: me.permissions };
-        if (s === seerr) config.setSeerrLast(config.data.activeServerId, s.baseUrl);
-        return { state: 'connected', user: { ...seerrUser } };
+        return answer.me ? tookSeerr(s, answer.me) : answer;
       };
       const examine = async () => {
         const s = seerr;
         const first = await pass(s);
-        if (first.stale) return checkSeerr();
+        if (first.stale) return checkSeerr(attach);
         const why = first.reason ? null : { unreachable: 'silent', unauthorized: 'refused' }[first.state];
         if (!why) return first;
         // Sie leitet um, oder sie lehnte ab, vielleicht deshalb: dann ihr Ziel. Sonst die zweite: antwortet die benutzte nicht oder lehnt sie die Sitzung ab,
         // prueft ein zweiter Durchgang unter der anderen Anmeldung und Rechte
         const lead = first.redirected || why === 'refused' ? await followSeerrRedirect(true) : null;
-        const address = lead?.replaced ? seerr.baseUrl : seerr === s && (await tryOtherSeerr(why, !!lead));
+        const address = lead?.replaced ? seerr.baseUrl : seerr === s && (await tryOtherSeerr(why, { leads: !!lead, attach }));
         if (!address) return epoch === seerrEpoch && seerr !== s ? examine() : elsewhere(lead) ?? first; // inzwischen still zurueck an der ersten: deren Stand zaehlt
         const second = await pass(seerr);
-        if (second.stale) return checkSeerr();
+        if (second.stale) return checkSeerr(attach);
         const there = second.redirected ? elsewhere(await followSeerrRedirect(true)) : null;
         return { ...(there ?? second), switched: lead?.replaced ? 'redirect' : 'failover', address };
       };
@@ -475,7 +530,7 @@
         if (!seerr) return { state: 'unauthorized', reason: foreignDropped.has(owner) ? 'foreign' : 'noSession' };
         return examine();
       })();
-      const mine = { epoch, run };
+      const mine = { epoch, attach, run };
       seerrCheckRun = mine;
       run
         .finally(() => {
@@ -495,39 +550,41 @@
      * einem anderen Rechner, nach einem Ausfall sie selbst (dort meldet man sich neu an), sonst bleibt es bei der benutzten.
      * @param {'silent'|'refused'|'return'} why die benutzte antwortet nicht oder lehnt die Sitzung ab (dort kann inzwischen ein anderes Seerr stehen), oder die erste
      *   hat Vorrang
-     * @param {boolean} leads die benutzte fuehrt selbst zu einem anderen Rechner. Tut es die andere auch, bleibt es bei der benutzten: sonst wechselte jede Pruefung
-     *   hin und her
+     * @param {object} [o]
+     * @param {boolean} [o.leads] die benutzte fuehrt selbst zu einem anderen Rechner. Tut es die andere auch, bleibt es bei der benutzten: sonst wechselte jede
+     *   Pruefung hin und her
+     * @param {boolean} [o.attach] haengt sich an eine offene Anfrage (askAddress)
+     * @param {{url:string, me:object}} [o.late] die andere hat schon geantwortet (lateAnswer)
      * @returns {Promise<string|null>} die Adresse, ueber die die Verbindung jetzt laeuft; null: nichts gewechselt
      */
-    async function tryOtherSeerr(why, leads = false) {
+    async function tryOtherSeerr(why, { leads = false, attach = false, late = null } = {}) {
       const epoch = seerrEpoch;
       const current = seerr;
       const other = current && Addresses.other(current.baseUrl, seerrAccount.url, seerrAccount.alternateUrl);
       if (!other) return null;
-      let there = null;
-      try {
-        there = await withDeadline(Math.min(checkTimeoutMs, why === 'return' ? Addresses.TRY_RETURN_MS : Addresses.TRY_FAILED_MS), async (signal) => {
-          const { url } = await probeSeerr(other, fetch, signal);
-          if (!Addresses.sameHost(other, url)) return why === 'silent' && !leads ? seerrClient(other, current.cookie) : null;
-          const trial = seerrClient(url, current.cookie);
+      const there =
+        late ??
+        (await askAddress(seerrKey(other), `${other}|${current.cookie}`, attach, async (signal) => {
+          const { url } = await probeSeerr(other, fetch, signal, lateAnswerMs);
+          if (!Addresses.sameHost(other, url)) return { url: other, leads: true };
           try {
-            const me = await trial.me({ signal, timeout: checkTimeoutMs });
-            return epoch === seerrEpoch && ownsSeerr(me) ? trial : null;
+            return { url, me: await seerrClient(url, current.cookie).me({ signal, timeout: lateAnswerMs }) };
           } catch (e) {
-            return why === 'silent' && serviceState(e).state === 'unauthorized' ? trial : null;
+            if (e.status !== 401) throw e;
+            return { url };
           }
-        });
-      } catch {
-        // dort antwortet kein Seerr: es bleibt bei der bisherigen Adresse
-      }
+        }).catch(() => null)); // dort antwortet kein Seerr: es bleibt bei der bisherigen Adresse
       if (!there || epoch !== seerrEpoch || seerr !== current) return null;
-      seerr = there;
-      located.add(there);
+      if (!(there.me ? ownsSeerr(there.me) : why === 'silent' && !(there.leads && leads))) return null;
+      seerr = seerrClient(there.url, current.cookie);
+      located.add(seerr);
+      // Wer jetzt nach den Top 10 fragt, soll nicht auf die Frage warten, die noch an der vorigen Adresse haengt
+      if (why !== 'return') rankings.reset();
       config.setSeerrLast(config.data.activeServerId, other);
       const reason = { silent: 'die bisherige antwortet nicht', refused: 'die bisherige lehnt die Sitzung ab', return: 'Adresse des Profils wieder erreichbar' }[why];
       note(`Seerr: Adresse gewechselt auf ${traced(other)} (${reason})`);
-      if (!Addresses.same(there.baseUrl, other)) replaceSeerrAddress(other, there.baseUrl);
-      return there.baseUrl;
+      if (!Addresses.same(there.url, other)) replaceSeerrAddress(other, there.url);
+      return seerr.baseUrl;
     }
 
     /** Leitet die erste Adresse eines gemerkten Seerr (config.getSeerr) um, zieht der Bestand der Mitteilungen mit: er liegt unter ihr. */
@@ -558,13 +615,13 @@
       const epoch = seerrEpoch;
       const s = seerr;
       if (!s || (located.has(s) && !refused)) return null;
-      const found = await probeSeerr(s.baseUrl, fetch).catch(() => null);
+      const found = await withDeadline(checkTimeoutMs, (signal) => probeSeerr(s.baseUrl, fetch, signal)).catch(() => null);
       if (!found || epoch !== seerrEpoch || seerr !== s) return null;
       located.add(s);
       if (Addresses.same(found.url, s.baseUrl)) return null;
       if (!Addresses.sameHost(s.baseUrl, found.url)) return { url: found.url, replaced: false };
       const next = seerrClient(found.url, s.cookie);
-      const me = await next.me().catch(() => null);
+      const me = await withDeadline(checkTimeoutMs, (signal) => next.me({ signal })).catch(() => null);
       if (!me || epoch !== seerrEpoch || seerr !== s || !ownsSeerr(me)) return null;
       replaceSeerrAddress(s.baseUrl, found.url);
       seerr = next;
@@ -581,6 +638,16 @@
       const lead = await followSeerrRedirect();
       if ((!back && !lead?.replaced) || epoch !== seerrEpoch) return null;
       return { ...who(), switched: back ? 'return' : 'redirect', state: publicState() };
+    }
+
+    /** Antwortet die erste Adresse von Seerr doch noch (settleConnection, late)? Ein Konto, das nicht zum Profil gehoert, zaehlt hier nicht. */
+    async function lateSeerr() {
+      const who = asking();
+      const late = await lateAnswer('seerr');
+      if (!late?.me || !seerr || !ownsSeerr(late.me)) return null;
+      const back = !Addresses.same(seerr.baseUrl, seerrAccount.url);
+      if (back && !(await tryOtherSeerr('return', { late }))) return null;
+      return { ...who(), seerr: tookSeerr(seerr, late.me), ...(back ? { switched: 'return', state: publicState() } : {}) };
     }
 
     // ---------- Heimnetz und Bitratengrenze (Plan P21) ----------
@@ -744,7 +811,7 @@
     async function signInGone(s, url, serverId) {
       if (!s || !Addresses.belongs(url, s)) return false;
       if (!s.token || (s.serverId && serverId && !sameId(serverId, s.serverId))) return true;
-      return (await checkJellyfin(clientFor(s, url), s.id)).state === 'unauthorized';
+      return (await askJellyfin(clientFor(s, url), s)).state === 'unauthorized';
     }
 
     async function probe(url) {
@@ -783,64 +850,79 @@
       return publicState();
     }
 
+    /** Steht die Verbindung c an der ersten Adresse des Profils s? */
+    const atHome = (c, s) => atFirst.has(c) || Addresses.same(c.baseUrl, s.url);
+
     /**
-     * Jellyfin des Profils id: /Users/Me (verlangt eine gueltige Anmeldung). Liefert dazu, ob das Konto Administrator ist (die Oberflaeche braucht es
-     * beim Start); ein Profil ohne gemerkte Kennung seines Servers bekommt sie dabei. ms: Frist (mit zweiter Adresse kurz, CHECK_MS).
+     * Fragt unter der Adresse von c nach der Anmeldung des Profils s (config.getServer): /Users/Me, und ob das Konto Administrator ist (die Oberflaeche braucht
+     * es beim Start); ein Profil ohne gemerkte Kennung seines Servers bekommt sie dabei.
+     * Lehnt nicht der eigene Server ab (401), sondern ein anderer Jellyfin (otherServer: die Seiten sagen es so, connection-trouble.js) oder etwas davor (die
+     * Anmeldeseite eines Zugangs), ist es ein Ausfall, und die Anmeldung gilt weiter; bis 1.2.128 stand man in jedem Netz abgemeldet da, in dem unter derselben
+     * Adresse ein anderer antwortet. Danach (doubted) und an der anderen Adresse des Profils (idFirst) weist sich der Server zuerst aus, bevor er das Token sieht.
      * Einer Umleitung folgt erst die zweite Frage (beim selben Rechner, sonst redirected): die Adresse leitet dann um, seit diese Verbindung danach gefragt war, und
      * followRedirect fragt noch einmal.
+     * @returns {Promise<{state: string, isAdmin?: boolean, otherServer?: boolean, redirected?: boolean, detail?: string}>}
      */
-    async function checkJellyfin(c, id, ms = checkTimeoutMs) {
-      try {
-        const me = await withDeadline(ms, (signal) => {
-          const ask = (redirect) => c.request('GET', '/Users/Me', { signal, timeout: checkTimeoutMs, redirect });
-          return ask('manual').catch((e) => {
+    function askJellyfin(c, s, { attach = false, idFirst = doubted.has(c) } = {}) {
+      const strange = (info) => {
+        doubted.add(c);
+        return { state: 'unreachable', otherServer: !!info?.Id, detail: 'Unter der Adresse antwortet nicht der Server des Profils' };
+      };
+      const work = async (signal) => {
+        const o = { signal, timeout: lateAnswerMs };
+        const publicInfo = () => newClient({ baseUrl: c.baseUrl, deviceId: s.deviceId }).request('GET', '/System/Info/Public', o);
+        const isIts = (info) => !!info?.Id && (!s.serverId || sameId(info.Id, s.serverId));
+        const ask = (redirect) => c.request('GET', '/Users/Me', { ...o, redirect });
+        if (idFirst) {
+          const info = await publicInfo().catch((e) => {
+            if (e.status >= 400) return null; // auch 401: ein Zugang davor, die Anmeldung des Profils war noch gar nicht im Spiel
+            throw e;
+          });
+          if (!isIts(info)) return strange(info);
+        }
+        let me;
+        try {
+          me = await ask('manual').catch((e) => {
             if (e.code || e.status >= 400) throw e; // nicht erreichbar oder abgelehnt; eine Umleitung hat keinen Code (im Browser auch keinen Stand)
             located.delete(c);
             return ask();
           });
-        });
+        } catch (e) {
+          if (e.code === 'NOT_JELLYFIN' || Trouble.isRedirect(e.status)) doubted.add(c);
+          if (e.status !== 401) throw e;
+          if (idFirst) return { state: 'unauthorized' };
+          const info = await publicInfo().catch(() => null);
+          return isIts(info) ? { state: 'unauthorized' } : strange(info);
+        }
         // Ohne Kennung antwortet nicht Jellyfin, sondern etwas davor (die Anmeldeseite eines WLANs, Apple 121.1): nicht erreichbar
-        if (!me?.Id) return { state: 'unreachable', detail: 'Antwort ohne Kennung (Anmeldeseite des Netzes?)' };
-        config.learnServerId(id, me.ServerId);
+        if (!me?.Id || (idFirst && !sameId(me.Id, s.userId))) return strange(null);
+        doubted.delete(c);
+        config.learnServerId(s.id, me.ServerId);
         return { state: 'connected', isAdmin: !!me?.Policy?.IsAdministrator };
-      } catch (e) {
-        return serviceState(e);
-      }
-    }
-
-    /**
-     * Wer lehnt die Anmeldung des Profils s unter url ab (401)? Gefragt wird ohne sie: 'own' der Server des Profils (oder seine Kennung ist nicht gemerkt), 'other'
-     * ein anderer Jellyfin, 'none' keiner (etwa die Anmeldeseite eines Zugangs davor).
-     */
-    async function refusedBy(s, url) {
-      const info = await newClient({ baseUrl: url, deviceId: s.deviceId }).request('GET', '/System/Info/Public', { timeout: Math.min(checkTimeoutMs, Addresses.TRY_FAILED_MS) }).catch(() => null);
-      if (!info?.Id) return 'none';
-      return !s.serverId || sameId(info.Id, s.serverId) ? 'own' : 'other';
+      };
+      return askAddress(atHome(c, s) ? s.id : null, `${c.baseUrl}|${c.token}`, attach, work).catch(serviceState);
     }
 
     /**
      * Die Pruefung der Verbindung des aktiven Profils id; eine laufende derselben Verbindung wird geteilt. held im Ergebnis: die Adresse leitet um, und nur eine
      * Wiedergabe hielt die App bei ihr. Was dort ist, zeigt sich danach.
      */
-    function checkServer(id) {
-      if (check?.client === client) return check.run;
+    function checkServer(id, attach = false) {
+      if (check?.client === client && (attach || !check.attach)) return check.run;
       const c = client;
-      const mine = { client: c };
+      const mine = { client: c, attach };
       mine.run = (async () => {
-        // Mit zweiter Adresse eine kurze Frist; antwortet die benutzte nicht, kommt die andere an die Reihe
-        let first = await checkJellyfin(c, id, checkMs(config.getServer(id)?.alternateUrl));
+        const first = await askJellyfin(c, config.getServer(id), { attach });
         if (first.state === 'connected' && client === c) config.setLastAddress(id, c.baseUrl);
-        const s = first.state === 'unauthorized' ? config.getServer(id) : null;
-        const who = s && (await refusedBy(s, c.baseUrl));
-        // Lehnt nicht der eigene Server ab, ist es ein Ausfall, und die Anmeldung gilt weiter; bis 1.2.128 stand man in jedem Netz abgemeldet da, in dem unter
-        // derselben Adresse ein anderer Jellyfin antwortet (otherServer: die Seiten sagen es so, connection-trouble.js)
-        if (who === 'none' || who === 'other') first = { state: 'unreachable', otherServer: who === 'other', detail: 'Die Anmeldung lehnte nicht der Server ab' };
         if (first.state !== 'unreachable') return first;
         const busy = playing();
-        const other = (first.redirected && (await moveOn(id, c.baseUrl, 'redirect'))) || (await tryOtherAddress(c, id, true));
-        if (other) return other;
+        const other = (first.redirected && (await moveOn(id, c.baseUrl, 'redirect'))) || (await tryOtherAddress(c, id, true, { attach }));
+        if (other) {
+          c.leave();
+          return other;
+        }
         // Inzwischen still zurueck an der ersten: deren Stand zaehlt
-        if (client && client !== c && config.data.activeServerId === id) return checkServer(id);
+        if (client && client !== c && config.data.activeServerId === id) return checkServer(id, attach);
         return first.redirected && (busy || playing()) ? { ...first, held: true } : first;
       })().finally(() => {
         if (check === mine) check = null;
@@ -856,32 +938,19 @@
      * Nimmt der Server sie nach einem Ausfall dort nicht mehr an, gilt der Wechsel trotzdem ("unauthorized"): bis 1.2.127 hiess es unterwegs dann "nicht
      * erreichbar", und die Anmeldung kam erst daheim.
      * Leitet die andere zu einem weiteren Rechner um, gilt gleich ihr Ziel (moveOn).
+     * @param {{attach?: boolean, late?: object}} [o] attach: haengt sich an eine offene Anfrage (askAddress); late: die andere hat schon geantwortet (lateAnswer)
      * @returns {Promise<object|null>} Ergebnis der Pruefung unter der neuen Adresse mit switched 'failover' und address; null: nichts gewechselt
      */
-    async function tryOtherAddress(c, id, failed) {
+    async function tryOtherAddress(c, id, failed, { attach = false, late = null } = {}) {
       const current = config.getServer(id);
-      if (!current?.alternateUrl || client !== c || playing()) return null;
+      if (!current?.alternateUrl || !current.serverId || client !== c || playing()) return null;
       const other = Addresses.other(c.baseUrl, current.url, current.alternateUrl);
       if (!other) return null;
       const trial = clientFor(current, other);
-      let found = null;
-      try {
-        found = await withDeadline(Math.min(checkTimeoutMs, failed ? Addresses.TRY_FAILED_MS : Addresses.TRY_RETURN_MS), async (signal) => {
-          const info = await newClient({ baseUrl: other, deviceId: current.deviceId }).request('GET', '/System/Info/Public', { signal, timeout: checkTimeoutMs });
-          if (!sameId(info?.Id, current.serverId)) return null;
-          try {
-            const me = await trial.request('GET', '/Users/Me', { signal, timeout: checkTimeoutMs });
-            return sameId(me?.Id, current.userId) ? { state: 'connected', isAdmin: !!me?.Policy?.IsAdministrator } : null;
-          } catch (e) {
-            return failed && serviceState(e).state === 'unauthorized' ? { state: 'unauthorized' } : null;
-          }
-        });
-      } catch (e) {
-        if (Trouble.isRedirect(e.status) && client === c) return moveOn(id, other, 'failover', !failed);
-        // keine Antwort: es bleibt bei der bisherigen Adresse
-      }
-      if (!found) return null;
+      const found = late ?? (await askJellyfin(trial, current, { attach, idFirst: true }));
       if (client !== c || config.data.activeServerId !== id || playing()) return null;
+      if (found.redirected) return moveOn(id, other, 'failover', !failed);
+      if (found.state !== 'connected' && !(failed && found.state === 'unauthorized')) return null; // es bleibt bei der bisherigen Adresse
       config.setLastAddress(id, other);
       note(`Jellyfin: Adresse gewechselt auf ${traced(other)} (${failed ? 'unter der bisherigen antwortet der Server nicht' : 'Adresse des Profils wieder erreichbar'})`);
       moveClient(trial);
@@ -900,13 +969,13 @@
       const used = !!c && Addresses.same(asked, c.baseUrl);
       const stays = () => client === c && config.data.activeServerId === id && !playing();
       if (!c || (used && located.has(c)) || !stays()) return null;
-      const found = await probe(asked).catch(() => null);
+      const found = await withDeadline(checkTimeoutMs, () => probe(asked)).catch(() => null);
       if (!found || !stays()) return null;
       if (used) located.add(c);
       const profile = config.getServer(id);
       if (Addresses.same(found.url, asked) || !sameId(found.id, profile.serverId)) return null;
       if (signedIn) {
-        const me = await clientFor(profile, found.url).request('GET', '/Users/Me', { timeout: checkTimeoutMs }).catch(() => null);
+        const me = await withDeadline(checkTimeoutMs, (signal) => clientFor(profile, found.url).request('GET', '/Users/Me', { signal })).catch(() => null);
         if (!sameId(me?.Id, profile.userId) || !stays()) return null;
       }
       let next = null;
@@ -934,7 +1003,7 @@
       const now = (await followRedirect(id, asked, signedIn)) ?? id;
       const c = client;
       if (c === before || config.data.activeServerId !== now) return null;
-      return { ...(await checkJellyfin(c, now)), switched, address: c.baseUrl, ...(now !== id ? { moved: now } : {}) };
+      return { ...(await askJellyfin(c, config.getServer(now))), switched, address: c.baseUrl, ...(now !== id ? { moved: now } : {}) };
     }
 
     /**
@@ -946,7 +1015,7 @@
       idsLearned = true;
       for (const { id, serverId } of config.data.servers) {
         const s = serverId ? null : config.getServer(id);
-        if (s?.token) checkJellyfin(clientFor(s), id);
+        if (s?.token) askJellyfin(clientFor(s), s);
       }
     }
 
@@ -958,13 +1027,27 @@
       const id = config.data.activeServerId;
       if (!client || !id) return null;
       learnServerIds();
-      const home = atFirst.has(client) || Addresses.same(client.baseUrl, config.getServer(id).url);
-      const back = !home && (await tryOtherAddress(client, id, false));
+      const back = !atHome(client, config.getServer(id)) && (await tryOtherAddress(client, id, false));
       const kept = (back && back.moved) || id;
       const next = await followRedirect(kept);
       const now = next ?? kept;
       if ((!back && !next) || config.data.activeServerId !== now) return null;
       return { profileId: id, named: now, switched: back ? 'return' : 'redirect', ...(now !== id ? { moved: now } : {}), state: publicState() };
+    }
+
+    /**
+     * Antwortet die erste Adresse des Servers doch noch (settleConnection, late)? Von der zweiten geht es dann zurueck zu ihr, mit dieser Antwort: noch einmal
+     * gefragt, bliebe ein Server, der immer laenger als die Frist braucht, wieder aus.
+     */
+    async function lateServer() {
+      const id = config.data.activeServerId;
+      const who = asking();
+      const late = id && (await lateAnswer(id));
+      if (late?.state !== 'connected' || !client || config.data.activeServerId !== id) return null;
+      const back = !atHome(client, config.getServer(id));
+      if (back && !(await tryOtherAddress(client, id, false, { late }))) return null;
+      if (!back) config.setLastAddress(id, client.baseUrl);
+      return { ...who(), jellyfin: late, ...(back ? { switched: 'return', state: publicState() } : {}) };
     }
 
     return {
@@ -1137,19 +1220,20 @@
 
       // ---------- Verbindungspruefung (Start, Profilwechsel, Rueckkehr in die App) ----------
       /**
-       * Prueft Jellyfin und Seerr des aktiven Profils nebeneinander, je Dienst mit EINER Frist (30 s) und ohne Wiederholung. Bei Netzfehlern wird nichts
+       * Prueft Jellyfin und Seerr des aktiven Profils nebeneinander, je Adresse mit EINER Frist (5 s) und ohne Wiederholung. Bei Netzfehlern wird nichts
        * geloescht; eine abgelehnte Anmeldung meldet "unauthorized" (die Oberflaeche zeigt dann die Anmeldung, wie bei jedem 401).
-       * Laeuft fuer dasselbe Profil schon eine Pruefung, kommt deren Ergebnis (keine Doppelanfragen). Danach gehoert settleConnection.
+       * Laeuft fuer dasselbe Profil schon eine Pruefung, kommt deren Ergebnis (keine Doppelanfragen). attach (der Takt, eine gescheiterte Anfrage): haengt noch
+       * eine Frage an der ersten Adresse, zaehlt deren Antwort (askAddress). Danach gehoert settleConnection.
        * @returns {Promise<{profileId:string|null, named?:string, jellyfin:object, seerr?:object, state?:object}>} profileId, named: das Profil, wie es am Anfang und wie es
        *   jetzt heisst; state: der neue Zustand, wenn ein Dienst jetzt unter einer anderen Adresse laeuft (switched im Ergebnis dieses Dienstes)
        */
-      checkConnection({ seerr: withSeerr = true } = {}) {
+      checkConnection({ seerr: withSeerr = true, attach = false } = {}) {
         const id = config.data.activeServerId;
         if (!client || !id) return Promise.resolve({ profileId: id, jellyfin: { state: 'none' }, seerr: { state: 'none' } });
         const who = asking();
         // Mit seerr: false nur Jellyfin: die Oberflaeche wartet beim Start nur darauf, Seerr meldet sich ueber seerrCheck nach (ein haengendes Seerr haelt
         // den Start nicht bis zum Ende seiner Frist auf)
-        return Promise.all([checkServer(id), withSeerr ? checkSeerr() : null]).then(([jellyfin, seerrState]) => checked({ ...who(), jellyfin, ...(seerrState ? { seerr: seerrState } : {}) }));
+        return Promise.all([checkServer(id, attach), withSeerr ? checkSeerr(attach) : null]).then(([jellyfin, seerrState]) => checked({ ...who(), jellyfin, ...(seerrState ? { seerr: seerrState } : {}) }));
       },
 
       /**
@@ -1158,8 +1242,11 @@
        * antwortet, hiess es bei jedem Start vier Sekunden lang "Verbinden". Waehrend der Wiedergabe aendert sich an Jellyfin nichts.
        * @returns {Promise<{profileId:string, named:string, switched:'return'|'redirect', moved?:string, state:object}|null>} profileId, named wie in checkConnection, moved: die
        *   neue Kennung, die das Profil hierbei bekam (sie haengt an der ersten Adresse); null: es blieb, wie es war
+       *
+       * late: stattdessen auf die spaete Antwort der ersten Adresse warten, falls dort noch eine Frage offen ist (askAddress). Antwortet der Dienst doch noch, steht im
+       * Ergebnis auch sein Stand wie in checkConnection ({ jellyfin } bzw. { seerr }); switched fehlt, wenn die App schon an dieser Adresse ist.
        */
-      settleConnection: (service) => (service === 'seerr' ? settleSeerr() : settleServer()),
+      settleConnection: (service, late = false) => (service === 'seerr' ? (late ? lateSeerr() : settleSeerr()) : late ? lateServer() : settleServer()),
 
       // ---------- Quick Connect fuer andere Geraete ----------
       /** Bietet der Server des Profils Quick Connect an? Wirft bei Netz- und Serverfehlern (die Maske bleibt dann zur Eingabe offen). */
@@ -1308,10 +1395,10 @@
           seerrAccount = { ...seerrAccount, alternateUrl: probed.url };
           return publicState();
         }),
-      /** Prueft nur Seerr (Einstellungen > Seerr: beim Oeffnen und alle 20 s); dasselbe Ergebnis wie in checkConnection. */
-      async seerrCheck() {
+      /** Prueft nur Seerr; attach und dasselbe Ergebnis wie in checkConnection. */
+      async seerrCheck({ attach = false } = {}) {
         const who = asking();
-        const seerr = await checkSeerr();
+        const seerr = await checkSeerr(attach);
         return checked({ ...who(), seerr });
       },
       seerrSearch: (query, page) => seerrRead((s) => s.search(String(query ?? '').slice(0, 200), Number(page) || 1)),
@@ -1352,7 +1439,7 @@
       seerrFilmography: (id) => seerrRead((s) => s.filmography(Number(id))),
       /** Kontingent des angemeldeten Seerr-Benutzers (Nummer aus /auth/me; ohne bekannten Benutzer erst die Pruefung); null, wenn er nicht feststeht. */
       async seerrQuota() {
-        if (!seerrUser && seerr) await checkSeerr();
+        if (!seerrUser && seerr) await checkSeerr(true);
         return seerrRead((s) => (seerrUser ? s.quota(seerrUser.id) : null));
       },
 
@@ -1363,7 +1450,7 @@
       async seerrRequests({ scope = 'mine', skip = 0, take = 50 } = {}) {
         const mine = scope !== 'manage';
         let checked = null;
-        if (mine && !seerrUser && seerr) checked = await checkSeerr();
+        if (mine && !seerrUser && seerr) checked = await checkSeerr(true);
         const page = await seerrRead((s) => {
           if (mine && !seerrUser) {
             if (checked?.state === 'unauthorized') throw seerrAuthError();
@@ -1537,5 +1624,5 @@
     };
   }
 
-  return { createBackend, LIMITS_TTL_MS, CHECK_TIMEOUT_MS, withDeadline, acceptsSeerrUser };
+  return { createBackend, LIMITS_TTL_MS, withDeadline, acceptsSeerrUser };
 });

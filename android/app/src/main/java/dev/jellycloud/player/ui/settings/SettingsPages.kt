@@ -385,10 +385,11 @@ fun AdminSettingsPage() {
     val account by model.account.collectAsState()
     val connection by model.seerr.connection.collectAsState()
     val seerrUser by model.seerr.user.collectAsState()
-    var network by remember { mutableStateOf<Bitrate.Network?>(null) }
-    LaunchedEffect(client) {
-        val c = client ?: return@LaunchedEffect
-        network = try { model.homeNetwork.limits(c) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+    val refresh by model.refresh.collectAsState()
+    var network by remember(client) { mutableStateOf<Bitrate.Network?>(null) }
+    LaunchedEffect(client, refresh) {
+        val c = client
+        if (c != null && network?.settled != true) network = try { model.homeNetwork.limits(c) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
     }
     SettingsScaffold("Admin", SettingsCategory.ADMIN.aside()) {
         SectionTitle(stringResource(R.string.network))

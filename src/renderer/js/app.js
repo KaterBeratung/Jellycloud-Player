@@ -4,7 +4,7 @@ import { state, refreshState, activeServer } from './state.js';
 import { applyAppearance } from './theme.js';
 import { api } from './api.js';
 import { route, refresh, invalidate, stop, navigate, tellViews } from './router.js';
-import { toast, closeMenu, closePanel, isPanelOpen, isOverlayOpen, pageStatus, openMenu, dismissModal, middleText } from './ui.js';
+import { toast, closeMenu, closePanel, isPanelOpen, isOverlayOpen, pageStatus, openMenu, dismissModal, middleText, retryImages } from './ui.js';
 import { connectionMessage, pageError } from './trouble.js';
 import { addProfile, signOut, switchProfile } from './profiles.js';
 import { closeQuickConnect, openQuickConnect } from './views/quick-connect.js';
@@ -27,7 +27,7 @@ import { installCompact } from './compact.js';
 import { installTv, isTv } from './tv.js';
 import { playSplash, splashReady } from './splash.js';
 import { installMotion, reducedMotion } from './motion.js';
-import { explainRefusal, runConnectionCheck } from './connection.js';
+import { beat, explainRefusal, runConnectionCheck, startFailed } from './connection.js';
 import { clearNotices, shellReady } from './notice-capsule.js';
 import { installNotices, notices, readNotices, takeSystemOpen, setSystemOpener } from './notices.js';
 import { showNotices } from './notices-panel.js';
@@ -126,7 +126,10 @@ function showLogin({ cancellable = false, reason = '', profile = null } = {}) {
 }
 
 /** Die Anmeldung des aktiven Profils gilt nicht mehr: es bleibt gemerkt, nur das Passwort fehlt. */
-const signInAgain = () => showLogin({ reason: t('login.expired'), profile: activeServer() });
+function signInAgain() {
+  state.loggedIn = false; // auch fuer den Takt (connection.js): an der Anmeldung fragt niemand mehr nach Seerr
+  showLogin({ reason: t('login.expired'), profile: activeServer() });
+}
 
 /**
  * Tab-Leiste unten fuer das Handy (nur ausserhalb des Desktop-Programms gebaut; sichtbar nur in der kompakten Ansicht, siehe app.css): dieselben
@@ -336,9 +339,9 @@ const SWITCH_WAIT_MS = 400;
 /**
  * Verbindet das aktive Profil und baut die Oberflaeche auf (Start, Anmeldung, Profilwechsel, alles neu laden). Antwortet mit true, wenn sie steht.
  * home: ein anderes Profil beginnt auf der Startseite (nach einer Anmeldung); sonst bleibt der Reiter, und nur Seiten, die es allein beim vorigen Profil gab,
- * weichen ihr.
+ * weichen ihr. answered: der Server hat eben geantwortet (retryStart).
  */
-async function boot({ home = false } = {}) {
+async function boot({ home = false, answered = false } = {}) {
   const mine = ++builds;
   const overtaken = () => mine !== builds;
   closeMenu();
@@ -372,24 +375,31 @@ async function boot({ home = false } = {}) {
     if (shellCleanup) waiting = setTimeout(() => overtaken() || showStarting({ late: true }), SWITCH_WAIT_MS);
     else showStarting();
   }
+  if (switched) state.isAdmin = false; // galt fuer das vorige Konto; fuer dieses sagt es die Pruefung
   let views;
   let conn;
+  // Bibliotheken und Verbindungspruefung zusammen (Start und Profilwechsel); die Pruefung liest /Users/Me und damit auch, ob das Konto Administrator ist.
+  // Scheitern die Bibliotheken, geht es sofort weiter (die Pruefung wirft nie und haelt den Start nicht auf). Mit zweiter Adresse erst die Pruefung: sie
+  // legt die Verbindung auf die Adresse, die antwortet, und erst dann kommen die Bibliotheken (sonst warteten sie auf eine Adresse, die hier nicht geht).
+  // Hat der Server eben erst geantwortet, wieder zusammen: ist er immer langsamer als die Frist der Pruefung, kaeme der Start sonst nie zustande
+  connecting = mine;
+  // "Verbunden über …" beim Start der App und nach einem Profilwechsel (Apple 115.9), nicht beim Neuaufbau desselben Profils (Sprache, Neu laden)
+  const check = runConnectionCheck({ quiet: true, announce: switched });
   try {
-    // Bibliotheken und Verbindungspruefung zusammen (Start und Profilwechsel); die Pruefung liest /Users/Me und damit auch, ob das Konto Administrator ist.
-    // Scheitern die Bibliotheken, geht es sofort weiter (die Pruefung wirft nie und haelt den Start nicht auf). Mit zweiter Adresse erst die Pruefung: sie
-    // legt die Verbindung auf die Adresse, die antwortet, und erst dann kommen die Bibliotheken (sonst warteten sie auf eine Adresse, die hier nicht geht)
-    connecting = mine;
-    // "Verbunden über …" beim Start der App und nach einem Profilwechsel (Apple 115.9), nicht beim Neuaufbau desselben Profils (Sprache, Neu laden)
-    const check = () => runConnectionCheck({ quiet: true, announce: switched });
-    if (activeServer()?.alternateUrl) {
-      conn = await check();
-      if (conn.jellyfin.state !== 'unauthorized') views = await api.getViews();
-    } else [views, conn] = await Promise.all([api.getViews(), check()]);
+    if (activeServer()?.alternateUrl && !answered) {
+      conn = await check;
+      const { state: now, detail, otherServer } = conn.jellyfin;
+      if (now === 'unreachable') throw Object.assign(new Error(detail), { code: otherServer ? 'OTHER_SERVER' : 'OFFLINE' });
+      if (now !== 'unauthorized') views = await api.getViews();
+    } else [views, conn] = await Promise.all([api.getViews(), check]);
   } catch (e) {
     if (overtaken()) return false;
     // Nur eine abgelaufene Anmeldung fuehrt zur Anmeldung; ein Netz- oder Serverfehler zeigt den Zustand mit "Erneut versuchen" und loescht nichts
     if (e.status === 401) signInAgain();
-    else showStartFailure(e);
+    else {
+      showStartFailure(e);
+      check.then(() => overtaken() || startFailed());
+    }
     return false;
   } finally {
     clearTimeout(waiting);
@@ -401,7 +411,6 @@ async function boot({ home = false } = {}) {
     return false;
   }
   state.views = views;
-  state.isAdmin = !!conn.jellyfin.isAdmin;
   const elsewhere = switched && (home || (shownProfile && /^#\/(library|item|person|seerr|issues)\//.test(location.hash)));
   if (elsewhere || (!state.isAdmin && /^#\/admin/.test(location.hash))) location.replace('#/home');
   shownProfile = state.activeServerId;
@@ -446,9 +455,12 @@ function showStartFailure(e, { title = t('start.failedTitle') } = {}) {
   if (bare?.failed !== text) showBare({ el: startPage({ kind: 'failed', title, text, retry: () => boot() }), failed: text });
 }
 
-/** Steht der Fehler beim Start, versucht es die App von selbst noch einmal: bei der Rueckkehr in die App, mit einem neuen Netz, jede Minute. */
-function retryStart() {
-  if (bare?.failed && !booting() && document.visibilityState === 'visible') boot();
+/**
+ * Steht der Fehler beim Start, versucht es die App von selbst noch einmal: bei der Rueckkehr in die App, mit einem neuen Netz und sobald der Server antwortet
+ * (answered; solange er es nicht tut, fragt nur der Takt still nach ihm).
+ */
+function retryStart({ answered = false } = {}) {
+  if (bare?.failed && !booting() && document.visibilityState === 'visible') boot({ answered });
 }
 
 // ---------- Verbindungspruefung (connection.js) ----------
@@ -470,7 +482,7 @@ document.addEventListener('visibilitychange', () => {
   if (away >= AWAY_MS) contentChanged();
   else catchUpContent();
 });
-window.addEventListener('online', retryStart);
+window.addEventListener('online', () => retryStart());
 
 // Zweite Adresse: das Netz hat gewechselt (nur fuer ein Profil mit zweiter Adresse gemeldet) - unter welcher Adresse antworten Server und Seerr jetzt?
 window.jc.onNetworkChanged?.(() => {
@@ -478,10 +490,17 @@ window.jc.onNetworkChanged?.(() => {
   else if (!booting()) runConnectionCheck();
 });
 
-// Nach einem Ausfall laeuft die Verbindung jetzt ueber die andere Adresse: die sichtbare Seite hat nichts oder Fehler geladen und baut neu auf (wie die
-// Apple-App nach einem Profilwechsel). Der stille Weg zurueck zur ersten Adresse laesst sie stehen; beim Start baut ohnehin alles erst danach auf.
-document.addEventListener('address-changed', (e) => {
-  if (e.detail?.service === 'jellyfin' && e.detail.kind === 'failover' && shellStands() && !booting()) refresh();
+// Ein Dienst antwortet wieder, der Server vielleicht unter seiner anderen Adresse: die Seiten holen still nach, was solange ausblieb, und ein gescheiterter Start
+// geht weiter
+document.addEventListener('service-returned', ({ detail: { service, reload } }) => {
+  if (booting()) return;
+  if (!shellStands()) return void (service === 'jellyfin' && retryStart({ answered: true }));
+  retryImages();
+  if (reload === 'all') contentChanged();
+  else if (reload === 'others') {
+    tellViews('refreshContent', { visible: false });
+    tellViews('catchUp'); // "Erneut versuchen" stand vielleicht nur an einem Teil der sichtbaren
+  }
 });
 
 // Bei Seerr hat sich etwas geaendert (Anfrage, Merkliste, Verbindung): was Seiten davon gemerkt haben, ist da schon weg (die Zuhoerer ihrer Module stehen vor
@@ -523,17 +542,19 @@ document.addEventListener('reload-data', (e) => reloadData({ quiet: e.detail?.qu
 // ---------- globale Ereignisse ----------
 
 // Nur aus dem stehenden Rahmen heraus: mehrere Abfragen melden dasselbe, und die spaeteren sollen die Anmeldung nicht neu aufbauen, waehrend jemand schon tippt
-// (beim Aufbau entscheidet boot). Ohne confirmed (Quick Connect, ein Fehler, den niemand fing) sieht die App erst nach; gilt die Anmeldung noch, sagt sie den Grund.
+// (beim Aufbau entscheidet boot, auch nach einem gescheiterten Start). Ohne confirmed (Quick Connect, ein Fehler, den niemand fing) sieht die App erst nach; gilt
+// die Anmeldung noch, sagt sie den Grund.
 document.addEventListener('session-expired', async ({ detail }) => {
-  if (!shellStands() || booting()) return;
+  if (booting()) return;
+  if (!shellStands()) return void (detail?.confirmed && retryStart());
   if (detail?.confirmed) return signInAgain();
   const e = await explainRefusal({ status: 401 });
   if (e.status !== 401 && shellStands()) toast(pageError(e, 'Anmeldung'), { type: 'error' });
 });
-// "Erneut versuchen" (ui.js) fragt sonst immer dieselbe Adresse: faellt sie aus, ohne dass das Netz wechselt, gibt es keinen anderen Anlass. Solange die
-// Pruefung laeuft (checked), steht noch nicht fest, dass der Server nicht antwortet
+// "Erneut versuchen" (ui.js) sieht auch gleich nach der Verbindung und wartet nicht auf den Takt. Solange die Pruefung laeuft (checked), steht noch nicht fest,
+// dass der Server nicht antwortet
 document.addEventListener('retry-requested', ({ detail }) => {
-  if (activeServer()?.alternateUrl && shellStands() && !booting()) detail.checked = runConnectionCheck();
+  if (shellStands() && !booting()) detail.checked = runConnectionCheck({ retry: true });
 });
 document.addEventListener('relogin', () => boot());
 document.addEventListener('add-server', () => showLogin({ cancellable: true }));
@@ -559,15 +580,19 @@ window.jc.onUpdateState((s) => {
   document.dispatchEvent(new CustomEvent('update-state')); // die Kapsel oben rechts (update-capsule.js) und Einstellungen > Info
 });
 
-// Waehrend der Wiedergabe liegt das Video ueber der Oberflaeche: Animationen dahinter anhalten (spart GPU).
-window.jc.onPlayerActive((on) => document.documentElement.classList.toggle('playing', on));
+// Waehrend der Wiedergabe liegt das Video ueber der Oberflaeche: Animationen dahinter anhalten (spart GPU). Ist sie vorbei, auch weil schon ihr Start scheiterte
+// (dann folgt kein onPlayerClosed), sieht die App gleich nach einem Dienst, der nicht antwortete: der naechste Versuch geht sonst wieder an die tote Adresse
+window.jc.onPlayerActive((on) => {
+  document.documentElement.classList.toggle('playing', on);
+  if (!on) beat();
+});
 
 // Solange die App offen ist (Apple 116.10, `OpenAppRefresh`): die Mitteilungen gleichen jede Minute ab (Apple 119.9; notices.js), die offenen Seiten
 // laden jede Viertelstunde still nach (jeden 15. Takt).
 // Bis 1.2.69 kam Neues der Mediathek bei offenem Fenster erst nach "Neu laden" oder einem Neustart.
 let openPass = 0;
 setInterval(() => {
-  if (!shellStands()) return retryStart();
+  if (!shellStands()) return;
   openPass += 1;
   if (window.JCNotifications.reloadsContent(openPass)) contentChanged();
 }, window.JCNotifications.INTERVAL_MS);
@@ -578,9 +603,9 @@ setInterval(() => {
  * bestaetigte die Stelle erst nach dem Schliessen, main.js "reported"); das zweite frischt nur still noch einmal auf.
  */
 window.jc.onPlayerClosed((info) => {
-  // Waehrend der Wiedergabe bleibt es bei der Adresse, mit der sie begann (backend.js): wechselte solange das Netz, gilt es jetzt. Bis 1.2.127 fragte die
-  // App bis zum naechsten Anlass weiter unter der alten
-  if (activeServer()?.alternateUrl && shellStands() && !booting()) runConnectionCheck();
+  // Waehrend der Wiedergabe bleibt es bei der Adresse, mit der sie begann (backend.js), und der Takt ruht: was solange geschah, gilt jetzt. Bis 1.2.127 fragte
+  // die App bis zum naechsten Anlass weiter unter der alten
+  if (shellStands() && !booting()) runConnectionCheck();
   if (info?.itemId) itemStateChanged({ Id: info.itemId, SeriesId: info.seriesId }, info.played);
   catchUpContent();
 });

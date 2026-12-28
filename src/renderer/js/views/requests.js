@@ -1,10 +1,10 @@
 import { arrange, h, icon, replaceKeepingFocus } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { state } from '../state.js';
-import { tmdbImage } from '../api.js';
+import { seerrApi, tmdbImage } from '../api.js';
 import { attachTilt, confirmDialog, contextSpot, lazyImage, openMenu, pageScroller, pageStatus, posterSkeletons, riseGate, segmented, settleCards, showPageStatus, toast } from '../ui.js';
 import { posterTags } from '../tags.js';
-import { revisitSeerr, runSeerrCheck, seerrAccount, seerrState, seerrUser } from '../connection.js';
+import { revisitSeerr, runSeerrCheck, seerrAccount, seerrAway, seerrState, seerrUser } from '../connection.js';
 import { knownMedia, loadMedia, mediaKey } from '../seerr-media.js';
 import { openSeerrTitle } from '../seerr-open.js';
 import { seerrExpired, seerrStatus } from '../seerr-status.js';
@@ -56,16 +56,19 @@ export function requestsView() {
   let shownState = null;
   let shownPerms = null;
   let userKey = null;
+  let me = null; // das Konto, solange Seerr es nannte: antwortet es gerade nicht, gelten seine Rechte weiter fuer das, was dasteht
   let risen = null; // Anzeige ("Anzeige|Ansicht"), deren Plakate zuletzt aufgestiegen sind; null, solange keine Plakate dastehen
   const rise = riseGate(); // Auftritt der Plakate (Apple 117.4)
   const busy = new Set();
   const cards = new Map(); // Anfrage-Nummer -> { el, r, paint }
   let nameless = new Set(); // Titel, deren Angaben sich nicht laden liessen: sie heissen "Film" bzw. "Serie", bis der naechste Versuch gelingt
 
-  const perms = () => seerrUser()?.permissions ?? 0;
-  const who = () => ({ permissions: perms(), userId: seerrUser()?.id ?? null });
+  const perms = () => me?.permissions ?? 0;
+  const who = () => ({ permissions: perms(), userId: me?.id ?? null });
   const canManageView = () => SeerrState.canViewAllRequests(perms());
   const shown = () => paging.requests.filter((r) => Requests.matches(r, filter));
+  /** Die Liste gilt: Seerr ist verbunden, oder es antwortet nur gerade nicht, und sie ist schon da. */
+  const stands = () => seerrState() === 'connected' || (loaded && shown().length > 0 && seerrAway());
   const titleOf = (r) => knownMedia(r)?.title || t(`seerr.${r.mediaType}`);
   const remember = () => {
     memo = { key: account, scope, filter, received: Math.max(paging.received, reloadAtLeast) };
@@ -90,7 +93,7 @@ export function requestsView() {
   }
 
   function buildHead() {
-    const on = seerrState() === 'connected';
+    const on = stands();
     replaceKeepingFocus(switchHost, ...(on && canManageView() ? [scopeButton()] : []));
     if (!on) return controls.replaceChildren();
     const views = ['open', 'closed'].map((value) => ({ value, label: t(`req.${value}`) }));
@@ -204,17 +207,17 @@ export function requestsView() {
    */
   async function prepare(r, action) {
     if (action === 'seasons') {
-      const d = await window.jc.seerrDetails({ mediaType: 'tv', mediaId: r.tmdbId });
+      const d = await seerrApi.seerrDetails({ mediaType: 'tv', mediaId: r.tmdbId });
       const seasons = d.seasonList.length ? await chooseSeasons({ title: titleOf(r), seasons: d.seasonList, own: r.seasons }) : null;
-      return seasons ? () => window.jc.seerrRequestUpdate({ id: r.id, body: { mediaType: 'tv', seasons } }) : null;
+      return seasons ? () => seerrApi.seerrRequestUpdate({ id: r.id, body: { mediaType: 'tv', seasons } }) : null;
     }
     if (action === 'edit') {
       const body = await editRequestTarget(r, { permissions: perms(), title: titleOf(r) });
-      return body ? () => window.jc.seerrRequestUpdate({ id: r.id, body }) : null;
+      return body ? () => seerrApi.seerrRequestUpdate({ id: r.id, body }) : null;
     }
     if (action === 'available') {
       const ok = await confirmDialog({ title: t('req.confirm.available'), text: t('req.confirm.availableText', { title: titleOf(r) }), confirmLabel: t('req.confirmBtn.available') });
-      return ok ? () => window.jc.seerrMarkAvailable({ id: r.id, seerrMediaId: r.seerrMediaId, is4k: r.is4k, ...(r.mediaType === 'tv' ? { seasons: r.seasons } : {}) }) : null;
+      return ok ? () => seerrApi.seerrMarkAvailable({ id: r.id, seerrMediaId: r.seerrMediaId, is4k: r.is4k, ...(r.mediaType === 'tv' ? { seasons: r.seasons } : {}) }) : null;
     }
     if (Requests.DESTRUCTIVE.includes(action)) {
       const ok = await confirmDialog({
@@ -225,7 +228,7 @@ export function requestsView() {
       });
       if (!ok) return null;
     }
-    return () => window.jc.seerrRequestAction({ id: r.id, action });
+    return () => seerrApi.seerrRequestAction({ id: r.id, action });
   }
 
   const failure = async (e) => {
@@ -293,7 +296,7 @@ export function requestsView() {
     firstLoading = true;
     moreRun = null;
     try {
-      const page = await window.jc.seerrRequests({ scope, skip: 0, take: Math.max(paging.reloadSize, reloadAtLeast) });
+      const page = await seerrApi.seerrRequests({ scope, skip: 0, take: Math.max(paging.reloadSize, reloadAtLeast) });
       if (stale()) return;
       firstLoading = false;
       paging.start(page);
@@ -327,7 +330,7 @@ export function requestsView() {
     moreRun = (async () => {
       try {
         const range = again ? { skip: 0, take: paging.received + Requests.PAGE_SIZE } : { skip: paging.received, take: Requests.PAGE_SIZE };
-        const page = await window.jc.seerrRequests({ scope, ...range });
+        const page = await seerrApi.seerrRequests({ scope, ...range });
         if (gen !== generation || destroyed) return;
         if (again) paging.start(page);
         else paging.append(page);
@@ -361,14 +364,14 @@ export function requestsView() {
   // ---------- Zeichnen ----------
   function render() {
     if (destroyed) return;
-    const s = seerrState();
-    grid.hidden = s !== 'connected';
+    const on = stands();
+    grid.hidden = !on;
     note.hidden = true;
     const list = shown();
     const nothing = !paging.requests.length;
     // Stehen danach keine Plakate da, tritt das naechste Raster wieder auf
-    if (s !== 'connected' || !loaded || !list.length) risen = null;
-    if (s !== 'connected') {
+    if (!on || !loaded || !list.length) risen = null;
+    if (!on) {
       grid.replaceChildren();
       showPageStatus(el, seerrStatus('Anfragen'));
       return;
@@ -441,10 +444,14 @@ export function requestsView() {
     if (paging.hasMore && !moreError) observer.observe(sentinel);
   }
 
-  /** Stand von Seerr geaendert (Pruefung): verbunden laden, sonst den Zustand zeigen; ein anderer Benutzer oder entzogene Rechte laden neu. */
+  /**
+   * Stand von Seerr geaendert (Pruefung): verbunden laden, sonst den Zustand zeigen; ein anderer Benutzer oder entzogene Rechte laden neu. Antwortet Seerr nur
+   * gerade nicht, bleibt die Liste stehen, und mit seiner Rueckkehr laedt sie an ihrem Platz nach.
+   */
   function onConnection() {
     const s = seerrState();
     const u = seerrUser();
+    me = u ?? me;
     const nextUser = u ? `${u.id}` : null;
     if (scope === 'manage' && s === 'connected' && !canManageView()) {
       shownState = s;
@@ -463,6 +470,8 @@ export function requestsView() {
       }
       return;
     }
+    if (s !== 'connected' && stands()) return void (shownState = s);
+    if (['none', 'unauthorized'].includes(s)) loaded = false;
     shownPerms = perms();
     const userChanged = userKey !== null && nextUser !== null && nextUser !== userKey;
     const back = s === 'connected' && shownState !== null && shownState !== 'connected'; // wieder verbunden (erreichbar, neu angemeldet): neu laden

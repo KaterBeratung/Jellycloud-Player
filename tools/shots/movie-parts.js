@@ -263,12 +263,12 @@ module.exports = async (ctx) => {
   check('Bei einem Film aus einer Datei kein Knopf "Teile"', !(await partsShown()));
   await stop();
 
-  // =============== 3. Die Teile kommen wegen einer kurzen Stoerung nicht: der Film gilt trotzdem nicht als einteilig ===============
+  // =============== 3. Die Teile kommen wegen einer Stoerung nicht: der Film gilt trotzdem nicht als einteilig ===============
   for (const id of [paper.Id, part2.Id]) {
     state.progress.delete(id);
     state.played.delete(id);
   }
-  state.faults.parts = { how: '503', left: 1 };
+  state.faults.parts = { how: '503' }; // bis der Player sie holt: nach einem einzelnen Aussetzer laedt die Seite von selbst nach
   await openItem(paper.Id);
   check('Teile nicht erreichbar: die Seite steht mit dem ersten Teil', (await infoRow('Teile')) === null && (await infoRow('Laufzeit')) === Format.runtime(sec1, 'de'), `${await infoRow('Laufzeit')} / ${await infoRow('Teile')}`);
   state.faults.parts = { how: '503', left: 1 };

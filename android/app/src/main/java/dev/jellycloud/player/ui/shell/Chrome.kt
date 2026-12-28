@@ -84,6 +84,7 @@ import dev.jellycloud.player.design.TvPageHeader
 import dev.jellycloud.player.design.barFill
 import dev.jellycloud.player.design.floatingGlass
 import dev.jellycloud.player.design.pressFeedback
+import dev.jellycloud.player.design.rememberImageAttempt
 
 // Kopfzeile, Reiterleiste und Profilmenue (Vorlage: MainTabView, TabBarPlatter, ProfileButton, ProfileMenu der Apple-App; Tab-Leiste der kompakten
 // Ansicht der Windows-App). Die Leiste schwebt als Glaskapsel ueber dem Inhalt, auf Handy und Tablet (wie die Apple-App auf dem iPad).
@@ -294,10 +295,11 @@ fun Avatar(account: StoredAccount?, size: Dp = 38.dp, profileIcon: Boolean = fal
 
 @Composable
 private fun AvatarImage(url: String?) {
-    var failed by remember(url) { mutableStateOf(false) }
-    if (url == null || failed) return
-    coil3.compose.AsyncImage(url, null, Modifier.size(64.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-        onState = { if (it is coil3.compose.AsyncImagePainter.State.Error) failed = true })
+    if (url == null) return
+    val attempt = rememberImageAttempt(url)
+    androidx.compose.runtime.key(attempt.number) {
+        coil3.compose.AsyncImage(url, null, Modifier.size(64.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop, onState = attempt::report)
+    }
 }
 
 /**

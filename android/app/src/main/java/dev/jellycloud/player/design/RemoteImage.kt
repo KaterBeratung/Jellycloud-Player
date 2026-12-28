@@ -10,10 +10,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -31,13 +36,49 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import coil3.network.HttpException
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import dev.jellycloud.player.core.ConnectionTrouble
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 
 // Bild vom Server (Vorlage: RemoteImage.swift der Apple-App) ueber Coil (Zwischenspeicher im Speicher und auf der Platte). Solange es laedt:
 // der Blurhash des Bildes, sonst ein Schimmer; gibt es keines oder scheitert es, der Name auf einem ruhigen Farbverlauf (`TitlePlaceholder`).
 // Bilder sind Schmuck fuer die Bedienungshilfen: was sie zeigen, sagt der Text daneben.
+
+/** Zaehlt das stille Nachladen der Seiten (`AppModel.refresh`, `MainShell`); ohne App keines. */
+val LocalContentRefresh = staticCompositionLocalOf<StateFlow<Int>> { MutableStateFlow(0) }
+
+/**
+ * Ein Bild, das nicht kam, weil der Server nicht antwortete, fragt mit dem naechsten Nachladen der Seiten noch einmal (`rememberImageAttempt`). Coil laedt
+ * dasselbe Bild nur neu, wenn es unter einem anderen Schluessel steht (`number`). Bis 1.2.138 blieb der Platzhalter, bis man die Seite neu oeffnete.
+ */
+@Stable
+class ImageAttempt internal constructor(refresh: Int) {
+    var number by mutableIntStateOf(refresh)
+        internal set
+    internal var unanswered by mutableStateOf(false)
+
+    /** Sagte der Server, dass es das Bild nicht gibt, oder laesst es sich nicht lesen, bleibt es dabei. */
+    fun report(state: AsyncImagePainter.State) {
+        val e = (state as? AsyncImagePainter.State.Error)?.result?.throwable ?: return
+        unanswered = if (e is HttpException) ConnectionTrouble.isGatewayStatus(e.response.code) else ConnectionTrouble.isConnectionError(e)
+    }
+}
+
+@Composable
+fun rememberImageAttempt(url: String?): ImageAttempt {
+    val refresh = LocalContentRefresh.current
+    val attempt = remember(url) { ImageAttempt(refresh.value) }
+    if (attempt.unanswered) LaunchedEffect(attempt) {
+        attempt.number = refresh.first { it != attempt.number }
+        attempt.unanswered = false
+    }
+    return attempt
+}
 
 @Composable
 fun RemoteImage(
@@ -55,6 +96,7 @@ fun RemoteImage(
 ) {
     val context = LocalContext.current
     val reduced = LocalMotionReduced.current
+    val attempt = rememberImageAttempt(url)
     var state by remember(url) { mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty) }
     val hashImage = remember(blurHash) { Blurhash.decode(blurHash)?.asImageBitmap() }
     Box(if (bare) modifier else modifier.background(Color.White.copy(alpha = 0.08f))) {
@@ -76,7 +118,13 @@ fun RemoteImage(
                     .apply { if (fallbackUrl != null) placeholderMemoryCacheKey(fallbackUrl) }
                     .build()
             }
-            AsyncImage(request, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = contentScale, onState = { state = it })
+            key(attempt.number) {
+                AsyncImage(request, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = contentScale, onState = {
+                    attempt.report(it)
+                    // Fragt es noch einmal, bleibt der Name stehen, bis das Bild da ist
+                    if (state !is AsyncImagePainter.State.Error || it is AsyncImagePainter.State.Success) state = it
+                })
+            }
         }
     }
 }

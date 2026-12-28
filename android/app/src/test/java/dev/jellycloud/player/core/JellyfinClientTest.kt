@@ -270,6 +270,31 @@ class JellyfinClientTest {
         assertEquals(JellyfinError.Code.OFFLINE, o.code)
     }
 
+    /**
+     * Erreicht eine Anfrage den Server nicht, meldet es die Verbindung, auch wenn die Seite den Fehler verschweigt. Was er selbst antwortet, ist kein Ausfall.
+     * Die eigene Pruefung der Verbindung meldet nichts, sonst loeste jede die naechste aus, und sie wartet laenger auf ihre Antwort.
+     */
+    @Test fun ausfallWirdGemeldet() = runBlocking {
+        web.start()
+        var reports = 0
+        val c = JellyfinClient(web.url("/").toString(), token = "t", userId = "0123456789abcdef", deviceId = "d", onTrouble = { reports++ })
+        suspend fun ask(answer: MockResponse, by: JellyfinClient = c): Pair<Int, Boolean> {
+            reports = 0
+            web.enqueue(answer)
+            val answered = runCatching { by.request("GET", "/x", timeoutMs = 300) }.isSuccess
+            return reports to answered
+        }
+        fun slow() = MockResponse().setHeadersDelay(1, TimeUnit.SECONDS).setHeader("Content-Type", "application/json").setBody("{}")
+        val page = MockResponse().setHeader("Content-Type", "text/html").setBody("<html></html>")
+        for (code in listOf(401, 404, 500)) assertEquals("$code", 0 to false, ask(MockResponse().setResponseCode(code)))
+        for (code in listOf(502, 503, 522)) assertEquals("$code", 1 to false, ask(MockResponse().setResponseCode(code)))
+        assertEquals("Webseite", 1 to false, ask(page))
+        assertEquals("Umleitung", 1 to false, ask(MockResponse().setResponseCode(302).addHeader("Location", "/anderswo")))
+        assertEquals("die Pruefung", 0 to false, ask(MockResponse().setResponseCode(502), c.checking))
+        assertEquals("die Pruefung wartet laenger", 0 to true, ask(slow(), c.checking))
+        assertEquals("die Frist", 1 to false, ask(slow()))
+    }
+
     @Test fun einstufungDesServers() = runBlocking {
         web.start()
         val c = JellyfinClient(web.url("/").toString(), token = "t", deviceId = "d")

@@ -58,24 +58,26 @@ fun HomeRowsEditor() {
     val client by model.client.collectAsState()
     val scope = rememberCoroutineScope()
     val profile = account?.id ?: return
+    // Beides laedt nach, wenn der Server bzw. Seerr wieder antwortet; bis dahin bleibt stehen, was dasteht. Bis 1.2.138 fehlten nach einem Aussetzer die
+    // Reihen der Bibliotheken, bis man die Seite neu oeffnete
+    val refresh by model.refresh.collectAsState()
     var libraries by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
-    LaunchedEffect(client) {
-        client?.let { c ->
-            libraries = HomeRows.rowLibraries(runCatching { c.getViews() }.getOrDefault(emptyList())).map { it.id to (it.name ?: UiLanguage.text("Bibliothek", "Library")) }
-        }
+    LaunchedEffect(client, refresh) {
+        val views = try { client?.getViews() } catch (e: CancellationException) { throw e } catch (_: Exception) { null } ?: return@LaunchedEffect
+        libraries = HomeRows.rowLibraries(views).map { it.id to (it.name ?: UiLanguage.text("Bibliothek", "Library")) }
     }
     val setup = prefs.homeRows(profile)
-    val seerrConnection by model.seerr.connection.collectAsState()
-    val connected = seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED
+    // Verbunden, auch waehrend eines Aussetzers: der Benutzer bleibt bekannt
+    val connected = model.seerr.user.collectAsState().value != null
     // Was die Top 10 gerade zeigen (Apple TopTenSettings): dieselbe Rangfolge wie auf der Startseite, aus dem gemeinsamen Zwischenspeicher
     val seerr = model.seerr.client.collectAsState().value.takeIf { connected }
-    var ranking by remember { mutableStateOf<Rankings.Result?>(null) }
+    val seerrTick by model.seerr.requestsTick.collectAsState()
+    var ranking by remember(client, seerr, prefs.rankingWindow) { mutableStateOf<Rankings.Result?>(null) }
     var rankingLoading by remember { mutableStateOf(false) }
-    var rankingFailure by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(client, seerr, prefs.rankingWindow) {
+    var rankingFailure by remember(client, seerr, prefs.rankingWindow) { mutableStateOf<String?>(null) }
+    LaunchedEffect(client, seerr, prefs.rankingWindow, refresh, seerrTick) {
         val c = client
-        ranking = null; rankingFailure = null
-        if (c == null || seerr == null) return@LaunchedEffect
+        if (c == null || seerr == null || ranking != null) return@LaunchedEffect
         rankingLoading = true
         try { ranking = Rankings.of(model.rankings, c, seerr, prefs.rankingWindow) } catch (e: CancellationException) { throw e } catch (e: Exception) {
             rankingFailure = e.message ?: e.javaClass.simpleName

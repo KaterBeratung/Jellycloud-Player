@@ -35,7 +35,7 @@ import kotlin.math.roundToInt
 class SeerrError(message: String, val status: Int = 0, val code: String = "") : Exception(message) {
     /** Seerr wurde nicht erreicht: kein Netz, verweigert, Frist oder ein Zwischenrechner ohne Seerr dahinter (Apple 121.5, `SeerrError.network`). */
     val isNetworkProblem: Boolean get() = code == OFFLINE || code == TIMEOUT || ConnectionTrouble.isGatewayStatus(status)
-    /** Die Adresse leitet um: mit einer Sitzung folgt die App dem nicht von selbst (`SeerrHub.refused`). */
+    /** Die Adresse leitet um: mit einer Sitzung folgt die App dem nicht von selbst (`SeerrHub.troubled`). */
     val isRedirect: Boolean get() = status in 300..399
 
     companion object {
@@ -128,10 +128,18 @@ data class SeerrQuota(val limit: Int?, val remaining: Int?, val days: Int?, val 
 
 class SeerrClient(
     baseUrl: String, val cookie: String?, private val language: () -> String = { UiLanguage.code }, private val http: OkHttpClient = SHARED, origin: String? = null,
+    /** Eine Anfrage erreichte Seerr nicht (wie bei `JellyfinClient`). */
+    private val onTrouble: ((SeerrClient) -> Unit)? = null,
+    /** So lange darf jede Anfrage mindestens dauern (`checking`). */
+    private val patienceMs: Long = 0,
 ) {
     val baseUrl: String = baseUrl.trimEnd('/')
     /** Die Adresse, unter der dieses Seerr gefuehrt wird (seine erste, `SeerrAccount.url`); `baseUrl` ist die gerade benutzte (wie `JellyfinClient.origin`). */
     val origin: String = (origin ?: baseUrl).trimEnd('/')
+    /** Dieselbe Verbindung fuer ihre eigene Pruefung (`Http.checking`): was dabei scheitert, stoesst keine weitere an. */
+    val checking: SeerrClient by lazy { SeerrClient(this.baseUrl, cookie, language, Http.checking, this.origin, patienceMs = ServerAddresses.LATE_MS) }
+    /** Was ueber diese Verbindung zuletzt nicht zu laden war. */
+    val failedLoads = FailedLoads()
 
     companion object {
         private val SHARED: OkHttpClient = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
@@ -177,17 +185,21 @@ class SeerrClient(
 
         /** Nur fuer `probe`: die oeffentliche Frage ohne Sitzung folgt Umleitungen (http auf https, umgezogen), alles Angemeldete keiner. */
         private val PROBING: OkHttpClient by lazy { SHARED.newBuilder().followRedirects(true).followSslRedirects(true).build() }
+        private val PATIENT: OkHttpClient by lazy { Http.checking.newBuilder().followRedirects(true).followSslRedirects(true).build() }
         private const val STATUS_PATH = "/api/v1/status"
+
+        /** `probe` fuer eine bekannte Adresse: ihre Antwort darf spaet kommen (`LateAnswer`). */
+        suspend fun probeKnown(address: String): String = probe(address, PATIENT, ServerAddresses.LATE_MS)
 
         /**
          * Findet einen erreichbaren Seerr-Server (GET /api/v1/status ist oeffentlich) und liefert die Adresse, unter der er geantwortet hat: leitet die
          * eingegebene um, die, zu der sie fuehrt.
          */
-        suspend fun probe(input: String, http: OkHttpClient = PROBING): String {
+        suspend fun probe(input: String, http: OkHttpClient = PROBING, timeoutMs: Long = 6_000): String {
             var last: Exception? = null
             for (url in candidateUrls(input)) {
                 try {
-                    return call(http, Request.Builder().url(url + STATUS_PATH).header("Accept", "application/json").build(), 6_000) { r ->
+                    return call(http, Request.Builder().url(url + STATUS_PATH).header("Accept", "application/json").build(), timeoutMs) { r ->
                         if (!r.isSuccessful) throw SeerrError(t("Server antwortet mit ${r.code}", "Server responds with ${r.code}"), r.code)
                         val info = runCatching { JellyJson.parseToJsonElement(r.body?.string().orEmpty()) }.getOrNull() as? JsonObject
                         val found = if (r.priorResponse == null) url else ServerAddresses.answered(r.hops(), STATUS_PATH)
@@ -496,7 +508,7 @@ class SeerrClient(
             else -> rb.method(method, (body?.toString() ?: "{}").toRequestBody(JSON_TYPE))
         }
         return try {
-            call(http, rb.build(), timeoutMs) { r ->
+            failedLoads.track(method, url.toString()) { call(http, rb.build(), maxOf(timeoutMs, patienceMs)) { r ->
                 val text = r.body?.string().orEmpty()
                 if (!r.isSuccessful) {
                     val message = runCatching { (JellyJson.parseToJsonElement(text) as? JsonObject)?.str("message") }.getOrNull().orEmpty()
@@ -507,9 +519,13 @@ class SeerrClient(
                         else message.ifEmpty { if (r.code == 404) t("Nicht gefunden", "Not found") else unexpected(r.code) }, r.code)
                 }
                 if (r.code == 204 || text.isBlank()) return@call null
-                runCatching { JellyJson.parseToJsonElement(text) }.getOrElse { throw SeerrError(t("Unerwartete Antwort von Seerr", "Unexpected response from Seerr")) }
-            }
+                // Eine Webseite statt der Antwort: davor steht etwas anderes als Seerr, meist die Anmeldeseite eines WLANs (wie JellyfinError.Code.NOT_JELLYFIN)
+                val page = r.header("Content-Type").orEmpty().contains("text/html", ignoreCase = true)
+                (if (page) null else runCatching { JellyJson.parseToJsonElement(text) }.getOrNull())
+                    ?: throw SeerrError(t("Unerwartete Antwort von Seerr", "Unexpected response from Seerr"), code = if (page) SeerrError.OFFLINE else "")
+            } }
         } catch (e: SeerrError) {
+            if (ConnectionTrouble.isConnectionError(e)) onTrouble?.invoke(this)
             throw if ((e.status == 401 || e.status == 403) && e.code != SeerrError.QUOTA) refusal(path) else e
         }
     }

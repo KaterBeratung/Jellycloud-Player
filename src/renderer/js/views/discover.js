@@ -7,6 +7,7 @@
 // Ohne Seerr "Seerr nicht verbunden" mit dem Weg zur Einrichtung, abgelaufen "Erneut anmelden"; steht schon eine Liste da, an ihrem Ende.
 import { h, icon, replaceKeepingFocus } from '../dom.js';
 import { t } from '../i18n.js';
+import { seerrApi } from '../api.js';
 import { revisitSeerr, seerrState } from '../connection.js';
 import { fillGrid, openLoadingMenu, openMenu, pageScroller, pageStatus, posterSkeletons, resultSwap, riseGate } from '../ui.js';
 import { store } from '../utils.js';
@@ -88,7 +89,7 @@ export function discoverView({ type, embedded = null }) {
 
   /** Eine Seite der gewaehlten Liste von Seerr. */
   const ask = (n) =>
-    window.jc.seerrDiscover({
+    seerrApi.seerrDiscover({
       path: HomeRows.browsePath(list, movies),
       page: n,
       genre: HomeRows.browseHasGenres(list) ? genre?.id ?? null : null,
@@ -172,8 +173,10 @@ export function discoverView({ type, embedded = null }) {
     }
   }
 
-  /** Nach einem Fehler am Ende der Liste weiter. */
+  /** Nach einem Fehler am Ende der Liste weiter; was dort noch laeuft, zaehlt nicht mehr. */
   function goOn() {
+    generation++;
+    loading = false;
     loadError?.remove();
     loadError = null;
     emptyStatus();
@@ -224,7 +227,7 @@ export function discoverView({ type, embedded = null }) {
   /** Genres von Seerr: einmal geholt, solange die Seite steht; eine gescheiterte Abfrage wird beim naechsten Mal neu gestellt. */
   function loadGenres() {
     if (genres) return genres;
-    const asked = window.jc.seerrGenres(movies ? 'movie' : 'tv');
+    const asked = seerrApi.seerrGenres(movies ? 'movie' : 'tv');
     genres = asked;
     asked.then(
       (list) => (genres = list),
@@ -313,20 +316,28 @@ export function discoverView({ type, embedded = null }) {
     if (destroyed) return;
     const s = seerrState();
     if (s === lastState) return;
+    const back = lastState !== 'checking';
     lastState = s;
     buildControls();
     if (gate()) return void loadMore(true);
-    if (s !== 'connected') return;
-    if (!titles.length) return void (!loading && loadMore(true));
-    if (loadError) goOn();
-    refreshStatuses(); // was sich bis dahin geaendert hat
+    if (s === 'connected') catchUp(back);
+  }
+
+  /**
+   * Still nachladen: was noch fehlt (die erste Seite, nach einem Fehler der Rest der Liste) und was sich bis dahin geaendert hat. back: Seerr war weg, oder alle
+   * Seiten laden nach; eine Abfrage von davor wartet vielleicht noch auf ihre Frist und zaehlt nicht mehr (auch nicht in connection.js missed).
+   */
+  function catchUp(back) {
+    if (!page) return void ((back || !loading) && loadMore(true));
+    if (loadError || (back && loading)) goOn();
+    refreshStatuses();
   }
 
   buildControls();
   observer.observe(sentinel);
   loadMore(true);
   document.addEventListener('connection-state', onConnection);
-  const revisit = () => revisitSeerr(refreshStatuses); // eine Funktion fuer beide Anlaesse: der Router ruft sie bei der Rueckkehr nur einmal
+  const revisit = () => revisitSeerr(() => catchUp(true)); // eine Funktion fuer beide Anlaesse: der Router ruft sie bei der Rueckkehr nur einmal
   return {
     el,
     refreshContent: revisit,

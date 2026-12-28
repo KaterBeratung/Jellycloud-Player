@@ -158,12 +158,15 @@ module.exports = async (ctx) => {
   // ---------- Rueckkehr: antwortete Seerr zuletzt nicht, sieht die Seite selbst nach ----------
   SEERR.mode = 'down';
   await ctx.run(`import('./js/connection.js').then((m) => m.runSeerrCheck({ quiet: true })).then(() => true)`);
-  const off = await waitFor(`!!document.querySelector('.issues-page .page-status[data-kind="failed"]')`, 6000);
+  const kept = await ctx.run(listed); // was schon da war, bleibt stehen
   await ctx.run(`location.hash = '#/settings/about'`);
   await waitFor(`!document.querySelector('.issues-page')`, 4000);
   SEERR.mode = 'ok';
+  const solved = SEERR.issues.find((i) => i.status === 1 && !i.deleted); // inzwischen geloest
+  solved.status = 2;
   await ctx.run('history.back()');
-  check('Seerr antwortet wieder, zurueck auf der Liste: sie laedt von selbst', off && (await waitFor(listed, 9000)), await ctx.run(`document.querySelector('.issues-page')?.innerText ?? ''`));
+  check('Seerr fiel aus: die Meldungen bleiben stehen; antwortet es wieder, laedt die Liste auf dem Weg zurueck von selbst nach', kept && (await waitFor(`document.querySelectorAll('.issues-page .issue-row').length === 1`, 9000)), await ctx.run(`document.querySelector('.issues-page')?.innerText ?? ''`));
+  solved.status = 1;
 
   // ---------- Anmeldung abgelaufen: der Verlauf bleibt stehen, ein Hinweis sagt es ----------
   await ctx.run(`location.hash = '#/issues/2'`);

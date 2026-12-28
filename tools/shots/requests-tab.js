@@ -244,17 +244,28 @@ module.exports = async (ctx) => {
   check('...danach blaettert der Reiter von selbst bis zu den offenen', await waitFor(`document.querySelectorAll('.requests .rq-item').length === 3 && !document.querySelector('.requests .page-status') && document.querySelector('.requests .seerr-note').hidden`, 6000), `${await count()} ${JSON.stringify(await hints())}`);
 
   // ---------- Fehler beim Laden ----------
+  // Der Takt der App ruht dabei (connection.js: 10 s nach jeder Pruefung), damit nur der Klick und die Rueckkehr etwas bewirken; tools/shots/outage-return.js
+  // prueft ihn selbst
+  await ctx.run(`(() => { const real = window.setTimeout; window.setTimeout = (fn, ms, ...rest) => (ms === 10000 ? 0 : real(fn, ms, ...rest)); })()`);
   SEERR.mode = 'down';
   await go('#/home');
+  await go('#/requests');
+  await ctx.wait(800);
+  check('Seerr aus: die Liste, die schon da war, bleibt stehen', (await count()) === 3 && (await status()) === '', `${await count()} ${await status()}`);
+  // Ohne Liste, wie nach dem Start: die Seiten entstehen neu
+  const forget = () => ctx.run(`import('./js/router.js').then((m) => m.invalidate())`);
+  await go('#/home');
+  await forget();
   await go('#/requests', `/Über den Wolken/.test(document.querySelector('.requests .page-status h3')?.textContent ?? '')`);
   // Derselbe Satz wie ueberall ohne Verbindung (Apple 121.5)
-  check('Seerr aus: der Reiter zeigt "Über den Wolken ist gerade niemand" mit "Erneut versuchen"', (await status()) === 'Über den Wolken ist gerade niemand' && (await ctx.run(`document.querySelector('.requests .ps-action .btn')?.textContent === 'Erneut versuchen'`)), await status());
+  check('...ohne Liste zeigt der Reiter "Über den Wolken ist gerade niemand" mit "Erneut versuchen"', (await status()) === 'Über den Wolken ist gerade niemand' && (await ctx.run(`document.querySelector('.requests .ps-action .btn')?.textContent === 'Erneut versuchen'`)), await status());
   SEERR.mode = 'ok';
   await ctx.run(`document.querySelector('.requests .ps-action .btn').click()`);
   check('...nach "Erneut versuchen" wieder die Anfragen', await waitFor(`document.querySelectorAll('.requests .rq-item').length > 0`, 8000));
   // Der Reiter bleibt beim Verlassen stehen: war Seerr weg und ist wieder da, sieht die Rueckkehr selbst nach
   SEERR.mode = 'down';
   await go('#/home');
+  await forget();
   await go('#/requests', `!!document.querySelector('.requests .page-status[data-kind="failed"]')`);
   const wasDown = await status();
   await ctx.run(`(() => { const s = document.querySelector('.requests > .page-status'); s.__mark = true; s.querySelector('.ps-action .btn').focus(); })()`);

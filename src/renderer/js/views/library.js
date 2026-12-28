@@ -122,8 +122,8 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
   let generation = 0;
   let observer = null;
   let genres = null; // Genres der gezeigten Bibliothek: ihre Namen oder das Versprechen darauf; null, solange sie niemand brauchte
-  // Hinweis eines gescheiterten Ladens: bis "Erneut versuchen" (oder eine neue Auswahl) laedt nichts von selbst nach. Sonst meldete sich der Beobachter am Listenende
-  // gleich danach, lud ungefragt erneut und raeumte den Hinweis wieder weg (oder versuchte es beim Scrollen immer wieder).
+  // Hinweis eines gescheiterten Ladens: bis "Erneut versuchen", eine neue Auswahl oder ein Anlass zum stillen Nachladen kommt, laedt nichts nach. Sonst meldete
+  // sich der Beobachter am Listenende gleich danach, lud ungefragt erneut und raeumte den Hinweis wieder weg (oder versuchte es beim Scrollen immer wieder).
   let loadError = null;
   // Der Server hat inzwischen vielleicht eine andere Liste: ein Anlass zum stillen Nachladen, der noch nicht an der Reihe war oder scheiterte. Bis sie neu
   // da ist, holt auch das Weiterblaettern sie von vorn: die naechste Seite allein laege versetzt, Titel staenden doppelt da oder fehlten (so bis 1.2.128).
@@ -260,14 +260,16 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
    * Still nachladen (Apple 116.10, `reload(keepLoaded:)`; bei offener App jede Viertelstunde, actions.js contentChanged): so viele Titel, wie schon da sind, in
    * einer Anfrage, und das Raster an seinem Platz ersetzen. Kein Sprung an den Anfang, keine Platzhalter; unveraenderte Karten bleiben, wie sie sind (kein
    * Flackern), ebenso der Fokus (fillGrid). more: so viele Titel dazu (Weiterblaettern in einer veralteten Liste); nur dann zeigt ein Fehler sich, sonst
-   * laesst er alles stehen. true: die Liste ist jetzt neu. Laeuft gerade ein Laden, steht ein Fehler da oder ist noch nichts geladen, bleibt es beim
-   * Vermerk (stale).
+   * laesst er alles stehen. Steht schon einer da (der Server war weg), kommt mit der Liste auch, was er aufhielt: die erste oder die naechste Seite; bis dahin
+   * bleibt er stehen. true: die Liste ist jetzt neu. Laeuft gerade ein Laden oder ist noch nichts geladen, bleibt es beim Vermerk (stale).
    */
-  async function refreshQuietly(more = 0) {
-    if (destroyed || !parent || loading || loadError || total === Infinity) return false;
+  async function refreshQuietly(more = loadError && start ? PAGE : 0) {
+    if (destroyed || !parent || loading || (total === Infinity && !loadError)) return false;
     loading = true;
     stale = false;
     const gen = generation;
+    const failed = loadError;
+    const had = start;
     try {
       let items;
       const count = Math.max(start, PAGE) + more;
@@ -278,8 +280,8 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
         if (isShuffled()) {
           // Nicht neu wuerfeln: die bisherige Folge ohne das Verschwundene, Neues ans Ende
           const now = new Set(ids);
-          const had = new Set(listIds);
-          ids = [...listIds.filter((x) => now.has(x)), ...ids.filter((x) => !had.has(x))];
+          const before = new Set(listIds);
+          ids = [...[...before].filter((x) => now.has(x)), ...ids.filter((x) => !before.has(x))];
         }
         const wanted = ids.slice(0, count);
         items = await itemsById(wanted);
@@ -294,8 +296,10 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
         start = items.length;
         total = r.TotalRecordCount ?? items.length;
       }
-      if (!items.length && !shown.size) return true; // weiter leer: der Hinweis bleibt stehen, auch der Fokus auf "Filter zurücksetzen"
+      if (!items.length && !shown.size && !failed) return true; // weiter leer: der Hinweis bleibt stehen, auch der Fokus auf "Filter zurücksetzen"
+      loadError = null; // er geht mit dem Raster (fillGrid)
       const hadFocus = grid.contains(document.activeElement);
+      const atRetry = !!failed?.contains(document.activeElement);
       const old = new Map([...grid.querySelectorAll('.card[data-item-id]')].map((c) => [c.dataset.itemId, c]));
       const next = new Map();
       const cards = items.map((it, i) => {
@@ -307,8 +311,8 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       shown = next;
       fillGrid(grid, cards, PAGE);
       showTotal();
-      // Vom leeren Raster zum ersten Titel, oder umgekehrt an "Filter zurücksetzen"
-      if (hadFocus && !grid.contains(document.activeElement)) grid.querySelector('.card, .page-status .btn')?.focus({ preventScroll: true });
+      // Vom leeren Raster zum ersten Titel, oder umgekehrt an "Filter zurücksetzen"; von "Erneut versuchen" zum ersten Titel, der fehlte
+      if (hadFocus && !grid.contains(document.activeElement)) ((atRetry && cards[had]) || grid.querySelector('.card, .page-status .btn'))?.focus({ preventScroll: true });
       if (start >= total) observer?.disconnect();
       else rearm();
       return true;
@@ -316,6 +320,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       if (gen !== generation || destroyed) return false;
       stale = true;
       // Kam das Ende der Liste inzwischen in den Blick, meldet sich der Beobachter noch einmal: das Weiterblaettern holt dann alles in einer Anfrage
+      if (failed) return false;
       if (more) failAtEnd(e);
       else if (start < total) rearm();
       return false;
@@ -561,24 +566,37 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
     show(lib);
   }
 
+  /** Schon die Bibliothek selbst kam nicht: der Fehler fuer die ganze Seite. Scheitert der naechste Versuch genauso, bleibt der Hinweis stehen, samt Fokus. */
+  function failOpening(e, retry) {
+    const text = pageError(e, 'Mediathek');
+    if (loadError?.dataset.message === text) return;
+    loadError = pageStatus({ kind: 'failed', text, retry });
+    grid.replaceChildren(loadError);
+    if (!stale) return;
+    stale = false; // waehrend die Abfrage noch auf ihre Frist wartete, kam der Server zurueck (refreshContent)
+    open();
+  }
+
   /** Reiter: die Bibliotheken der Art aus der Liste, die die App kennt (beim Start geholt); fehlt sie, wird sie einmal geholt. */
   async function initTab() {
     let views = state.views ?? [];
     if (!Nav.ownLibraries(views, tab).length) {
-      grid.replaceChildren();
-      skeletons();
+      if (!loadError) {
+        grid.replaceChildren();
+        skeletons();
+      }
       try {
         views = await api.getViews();
         state.views = views;
       } catch (e) {
-        if (destroyed) return;
-        grid.replaceChildren(pageStatus({ kind: 'failed', text: pageError(e, 'Mediathek'), retry: initTab }));
+        if (!destroyed) failOpening(e, initTab);
         return;
       }
-      if (destroyed) return;
+      if (destroyed || parent) return;
     }
     const own = Nav.ownLibraries(views, tab);
     if (!own.length) {
+      loadError = null;
       grid.replaceChildren(pageStatus({ symbol: tab === 'shows' ? 'tv' : 'film', title: t(tab === 'shows' ? 'nav.shows' : 'nav.movies'), text: t('lib.noneOfKind') }));
       return;
     }
@@ -593,15 +611,14 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
     try {
       lib = await api.getItem(openedId);
     } catch (e) {
-      if (destroyed) return;
-      grid.replaceChildren(pageStatus({ kind: 'failed', text: pageError(e, 'Mediathek'), retry: initOpened }));
+      if (!destroyed) failOpening(e, initOpened);
       return;
     }
-    if (destroyed) return;
+    if (destroyed || parent) return;
     show(lib);
   }
-  if (tab) initTab();
-  else initOpened();
+  const open = tab ? initTab : initOpened;
+  open();
 
   /**
    * Die offenen Seiten laden still nach (actions.js contentChanged): das Raster an seinem Platz. Mehrere Anlaesse zugleich ergeben ein Nachladen. Die Kataloge
@@ -610,7 +627,11 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
   function refreshContent() {
     catalogs = new Map();
     stale = true;
-    queueMicrotask(catchUp);
+    if (parent) queueMicrotask(catchUp);
+    else if (loadError) {
+      stale = false;
+      open();
+    }
     discover?.refreshContent();
   }
 

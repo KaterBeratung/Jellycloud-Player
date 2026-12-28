@@ -6,8 +6,10 @@
 //    Server, keine Antwort) markieren das Feld
 //  - Gespeichert: "Verbunden über" beim aktiven Profil; faellt die interne Adresse aus (Wechsel des Netzes), wechselt die App zur externen (127.0.0.1 faellt
 //    am Mock aus, localhost bleibt), die Seiten laden darueber; ist die interne wieder da, geht es still zurueck
-//  - Faellt sie mitten in der App aus, sieht "Erneut versuchen" nach; antwortet dort ein anderer Server, bleibt man angemeldet und die App nimmt die externe;
-//    antwortet auch dort ein anderer, sagt es die Seite, ebenso beim Start der App
+//  - Faellt sie mitten in der App aus, wechselt die App von selbst, und was man gerade tut, bleibt: der Platz in einer Liste, ein angefangener Name; antwortete
+//    zuerst keine, sieht "Erneut versuchen" gleich nach. Wacht der Server nur langsam auf, nennt kein Hinweis das Hin und Her
+//  - Antwortet dort ein anderer Server, bleibt man angemeldet und die App nimmt die externe; antwortet auch dort ein anderer, sagt es die Seite, ebenso beim Start
+//    der App
 //  - Wechselt das Netz waehrend der Wiedergabe, bleibt die Adresse, bis der Player zu ist
 //  - Entfernt, waehrend sie benutzt wird: zurueck auf die interne
 //  - Seerr: interne und externe Adresse schon beim Verbinden; verbunden "Verbindung" mit "Verbunden über" und "Zweite Adresse"; ein Ausfall wechselt auch Seerr;
@@ -62,6 +64,9 @@ module.exports = async (ctx) => {
       r.end();
     });
   const primaryDown = (on) => post(`/__debug/down?host=127.0.0.1:${PORT}&on=${on ? 1 : 0}`);
+  const alternateDown = (on) => post(`/__debug/down?host=localhost:${PORT}&on=${on ? 1 : 0}`);
+  /** Haelt den Takt der App an (connection.js: 10 s nach jeder Pruefung), damit nur der Klick etwas bewirkt; tools/shots/outage-return.js prueft ihn selbst. */
+  const holdPulse = (on) => ctx.run(`(() => { const real = (window.__realTimeout ??= window.setTimeout); window.setTimeout = ${on} ? (fn, ms, ...rest) => (ms === 10000 ? 0 : real(fn, ms, ...rest)) : real; })()`);
   // Wechsel des Netzes, wie ihn der Hauptprozess meldet (watchNetwork in main.js, nur mit zweiter Adresse)
   const netChanged = () => ctx.win.webContents.send('net:changed');
 
@@ -145,11 +150,11 @@ module.exports = async (ctx) => {
   await ctx.run(`localStorage.setItem(${JSON.stringify(`jc:libfilters:${firstId}`)}, ${JSON.stringify(MEMORY)}); location.hash = ${JSON.stringify(titlePage)}`);
   await waitFor(`!!document.querySelector('.detail .played-btn')`, 8000);
   await redirect(BASE, ALT);
-  // Wie ein neuer Start der App: gefragt wird je Verbindung einmal
-  await ctx.run(`window.__addr.length = 0; window.jc.switchServer(${JSON.stringify(firstId)}).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
+  // Wie ein neuer Start der App: gefragt wird je Verbindung einmal. Die bisherige Seite steht noch einen Augenblick, geklickt wird in der neuen
+  await ctx.run(`window.__addr.length = 0; document.querySelector('.detail .played-btn').dataset.old = '1'; window.jc.switchServer(${JSON.stringify(firstId)}).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   const replaced = await waitFor(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'redirect')`, 15000);
   const movedId = server0().id;
-  await waitFor(`!!document.querySelector('.detail .played-btn')`, 8000);
+  await waitFor(`!!document.querySelector('.detail .played-btn:not([data-old])')`, 8000);
   check('Die Adresse leitet um: das Ziel tritt still an ihre Stelle, die Seite bleibt, "Filter merken" zieht mit', replaced && server0().url === ALT && !server0().alternateUrl && ctx.config.data.servers.length === 1 && movedId !== firstId && (await memoryOf(movedId)) === MEMORY && (await memoryOf(firstId)) === null && (await ctx.run('location.hash')) === titlePage && (await ctx.run(`!window.__addr.some((d) => d.kind === 'failover')`)), JSON.stringify({ url: server0().url, addr: await ctx.run('window.__addr') }));
   const movie = titlePage.slice('#/item/'.length);
   const wasPlayed = state.played.has(movie);
@@ -216,8 +221,21 @@ module.exports = async (ctx) => {
   // Die Anmeldung ist abgelaufen, und die Adresse leitet inzwischen um: das Profil zieht um, bevor die Maske erscheint, und sie nennt gleich die neue
   await redirect(BASE, ALT);
   await post('/__debug/expire');
+  // Die Bibliotheken scheitern noch an der alten, waehrend die Pruefung schon am Ziel fragt: der Start wartet ihr Ergebnis ab, statt an der alten zu scheitern
+  const [answer] = server.listeners('request');
+  let lagged = false;
+  const lagging = (req, res) => {
+    const old = req.headers.host === BASE.slice(7);
+    const checks = !old && !lagged && req.url.startsWith('/Users/Me');
+    lagged ||= checks;
+    setTimeout(() => answer(req, res), old && req.url.startsWith('/UserViews') ? 200 : checks ? 600 : 0);
+  };
+  server.removeListener('request', answer);
+  server.on('request', lagging);
   await ctx.run(`document.dispatchEvent(new CustomEvent('relogin'))`);
   const prefilled = (await waitFor(`!!document.querySelector('.login-fields input[type=password]')`)) && (await ctx.run(`document.querySelector('.login-fields input[inputmode=url]').value`));
+  server.removeListener('request', lagging);
+  server.on('request', answer);
   await ctx.wait(900); // Einsteigen der Marke und der Felder
   const again = await mask();
   await ctx.capture(path.join(out, 'SA-00-erneut-anmelden.png'));
@@ -260,13 +278,16 @@ module.exports = async (ctx) => {
   await ctx.capture(path.join(out, 'SA-03-profil-zweite-adresse.png'));
 
   // ---------- Ausfall der internen Adresse: Wechsel zur externen ----------
+  const NAME_FIELD = '.settings-panel .row-input:not([inputmode=url])';
+  await type(NAME_FIELD, 'Angefangen');
   await primaryDown(true);
   const t0 = Date.now();
   netChanged();
   const switched = await waitFor(`${viaText} === 'localhost:${PORT}'`, 15000);
   const took = Date.now() - t0;
   check('Interne Adresse faellt aus, das Netz wechselt: die App verbindet sich ueber die externe ("Verbunden über" localhost)', switched, `${took} ms`);
-  check('...die Oberflaeche erfaehrt es als Ausfall (die Seiten bauen neu auf)', await ctx.run(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'failover')`), JSON.stringify(await ctx.run('window.__addr')));
+  check('...die Oberflaeche erfaehrt es als Ausfall', await ctx.run(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'failover')`), JSON.stringify(await ctx.run('window.__addr')));
+  check('...ein angefangener Name bleibt dabei stehen, samt Fokus', await ctx.run(`(() => { const f = document.querySelector(${JSON.stringify(NAME_FIELD)}); return f.value === 'Angefangen' && f === document.activeElement; })()`), await ctx.run(`document.querySelector(${JSON.stringify(NAME_FIELD)})?.value`));
   check('...die zuletzt erreichbare Adresse ist gemerkt (naechster Start beginnt dort)', server0().lastUrl === ALT, server0().lastUrl);
   await ctx.wait(500);
   await ctx.capture(path.join(out, 'SA-04-profil-ausfall.png'));
@@ -282,7 +303,7 @@ module.exports = async (ctx) => {
   await primaryDown(false);
   await ctx.run('window.__addr.length = 0');
   netChanged();
-  check('Interne Adresse wieder erreichbar: still zurueck (kein Neuaufbau, nur "return")', await waitFor(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'return')`, 10000) && (await ctx.run(`!window.__addr.some((d) => d.kind === 'failover')`)) && server0().lastUrl === BASE, JSON.stringify({ addr: await ctx.run('window.__addr'), last: server0().lastUrl }));
+  check('Interne Adresse wieder erreichbar: still zurueck (nur "return")', await waitFor(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'return')`, 10000) && (await ctx.run(`!window.__addr.some((d) => d.kind === 'failover')`)) && server0().lastUrl === BASE, JSON.stringify({ addr: await ctx.run('window.__addr'), last: server0().lastUrl }));
 
   // ---------- Ausfall mitten in der App, ohne dass das Netz wechselt ----------
   const films = [...items.values()].filter((i) => i.Type === 'Movie');
@@ -293,18 +314,81 @@ module.exports = async (ctx) => {
     netChanged();
     return waitFor(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'return')`, 10000);
   };
+  // Kein Hinweis steht da, und es folgt auch keiner, der auf ihn gewartet hat
+  const noNotice = async () => {
+    const none = `!document.querySelector('.notice-cap')`;
+    for (let calm = 0; calm < 5; calm = (await ctx.run(none)) ? calm + 1 : 0) await ctx.wait(100);
+  };
   // Jeder kurze Hinweis, der erscheint, der Reihe nach
   await ctx.run(`(() => { window.__told = []; new MutationObserver(() => { const text = document.querySelector('.notice-cap.in .notice-cap-text')?.textContent; if (text && window.__told.at(-1) !== text) window.__told.push(text); }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] }); })()`);
-  await waitFor(`!document.querySelector('.notice-cap.in')`, 8000);
+  await noNotice();
+  await ctx.run(`window.__told.length = 0`);
   await primaryDown(true);
   await openFilm(1);
-  const broken = await waitFor(`!!document.querySelector('.detail .page-status[data-kind=failed] .ps-action .btn')`, 8000);
-  await ctx.run(`window.__told.length = 0`);
-  await click('.detail .page-status .ps-action .btn');
-  check('Die Adresse antwortet mitten in der App nicht mehr: "Erneut versuchen" sieht nach, und die Seite laedt ueber die andere', broken && (await waitFor(FILM, 15000)) && server0().lastUrl === ALT, JSON.stringify({ broken, last: server0().lastUrl }));
+  check('Die Adresse antwortet mitten in der App nicht mehr: die App sieht von selbst nach, und die Seite laedt ueber die andere', (await waitFor(FILM, 6000)) && server0().lastUrl === ALT, JSON.stringify({ last: server0().lastUrl }));
   await waitFor(`window.__told.some((x) => /^Verbunden/.test(x))`, 8000);
   const told1 = await ctx.run('window.__told');
   check('...ohne "Server antwortet nicht": der einzige Hinweis nennt die Adresse, ueber die es weitergeht', told1.length === 1 && told1[0].replace(/\u200b/g, '').includes(`localhost:${PORT}`), JSON.stringify(told1));
+  await primaryDown(false);
+  check('(wieder die interne)', await backHome());
+  // Beim Blaettern in einer Liste
+  await ctx.run(`location.hash = '#/movies'`);
+  await waitFor(`document.querySelectorAll('.library .grid .card:not(.sk-card)').length > 14`);
+  await ctx.wait(800);
+  await ctx.run(`(() => { document.querySelector('#view').scrollTop = 240; document.querySelector('.library .grid .card').dataset.held = '1'; window.__addr.length = 0; })()`);
+  await ctx.wait(200);
+  const place = () => ctx.run(`({ top: Math.round(document.querySelector('#view').scrollTop), same: document.querySelector('.library .grid .card')?.dataset.held === '1' })`);
+  const placed = await place();
+  await primaryDown(true);
+  netChanged();
+  const passed = await waitFor(`window.__addr.some((d) => d.kind === 'failover')`, 10000);
+  await ctx.wait(1500);
+  check('Beim Blaettern in einer Liste ausgefallen: die Seite bleibt, wo sie ist', passed && placed.top > 100 && placed.same && JSON.stringify(await place()) === JSON.stringify(placed), JSON.stringify([placed, await place()]));
+  await primaryDown(false);
+  check('(wieder die interne)', await backHome());
+  // Der Server wacht erst auf: nach der Frist von 5 s geht es ueber die andere Adresse weiter, nach 7 s antwortet er doch
+  await noNotice();
+  await ctx.run(`window.__told.length = 0; window.__addr.length = 0`);
+  await post(`/__debug/silent?host=127.0.0.1:${PORT}&s=7`);
+  netChanged();
+  const turns = await waitFor(`window.__addr.map((d) => d.kind).join() === 'failover,return'`, 12000);
+  await ctx.wait(4000);
+  check('Der Server braucht 7 s: kurz ueber die andere Adresse und wieder zurueck, ohne einen Hinweis', turns && (await ctx.run('window.__told.length')) === 0, JSON.stringify({ addr: await ctx.run('window.__addr'), told: await ctx.run('window.__told') }));
+  await post('/__debug/silent?clear=1');
+  // Die Titel stehen schon da, ihre Plakate haengen noch, wenn die Adresse verstummt
+  for (const i of items.values()) if (i.Type === 'Series') i.ImageTags = { ...i.ImageTags, Primary: 'neu' }; // neue Bilder: noch nichts davon gemerkt
+  const [reply] = server.listeners('request');
+  const hanging = (req, res) => void (req.headers.host === BASE.slice(7) && /\/Images\//.test(req.url) ? 0 : reply(req, res));
+  server.removeListener('request', reply);
+  server.on('request', hanging);
+  await ctx.run(`window.__addr.length = 0; location.hash = '#/shows'`);
+  const POSTERS = `[...document.querySelectorAll('.library .grid .card:not(.sk-card) .imgbox > img')]`;
+  const waiting = (await waitFor(`${POSTERS}.length > 2`)) && (await ctx.run(`${POSTERS}.every((i) => !i.classList.contains('loaded'))`));
+  await post(`/__debug/silent?host=127.0.0.1:${PORT}&s=hold`);
+  netChanged();
+  const passedOn = await waitFor(`window.__addr.some((d) => d.kind === 'failover')`, 10000);
+  check('Die Adresse verstummt, waehrend Plakate laden: mit dem Wechsel kommen sie gleich von der anderen', waiting && passedOn && (await waitFor(`${POSTERS}.every((i) => i.classList.contains('loaded'))`, 2500)), JSON.stringify({ waiting, passedOn, loaded: await ctx.run(`${POSTERS}.filter((i) => i.classList.contains('loaded')).length`) }));
+  server.removeListener('request', hanging);
+  server.on('request', reply);
+  await ctx.run('window.__addr.length = 0');
+  await post('/__debug/silent?clear=1'); // beantwortet auch die Frage, die noch offen ist: die App geht von selbst zurueck
+  check('(wieder die interne)', await waitFor(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'return')`, 10000));
+  // Erst antwortet keine der beiden, dann die andere: der Klick wartet nicht auf den Takt
+  await holdPulse(true);
+  await noNotice();
+  await primaryDown(true);
+  await alternateDown(true);
+  await openFilm(4);
+  const broken = await waitFor(`!!document.querySelector('.detail .page-status[data-kind=failed] .ps-action .btn')`, 8000);
+  await ctx.wait(1000); // die stille Pruefung ist durch
+  await alternateDown(false);
+  await ctx.run(`window.__told.length = 0`);
+  await click('.detail .page-status .ps-action .btn');
+  check('Keine der beiden antwortete, jetzt die andere: "Erneut versuchen" sieht gleich nach, und die Seite laedt', broken && (await waitFor(FILM, 6000)) && server0().lastUrl === ALT, JSON.stringify({ broken, last: server0().lastUrl }));
+  await waitFor(`window.__told.some((x) => /^Verbunden/.test(x))`, 8000);
+  const told2 = await ctx.run('window.__told');
+  check('...auch hier ohne "Server antwortet nicht"', told2.length === 1 && /^Verbunden/.test(told2[0]), JSON.stringify(told2));
+  await holdPulse(false);
   await primaryDown(false);
   check('(wieder die interne)', await backHome());
 
@@ -405,7 +489,7 @@ module.exports = async (ctx) => {
   const both = await waitFor(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'failover') && window.__addr.some((d) => d.service === 'seerr' && d.kind === 'failover')`, 15000);
   await ctx.wait(500);
   const told = await ctx.run('window.__addr');
-  check('Ausfall der internen Adresse: Jellyfin und Seerr wechseln zur externen, und jeder Wechsel wird einmal gemeldet (die Seite laedt einmal)', both && told.length === 2 && ctx.config.getSeerr()?.lastUrl === ALT, JSON.stringify(told));
+  check('Ausfall der internen Adresse: Jellyfin und Seerr wechseln zur externen, und jeder Wechsel wird einmal gemeldet', both && told.length === 2 && ctx.config.getSeerr()?.lastUrl === ALT, JSON.stringify(told));
   await ctx.run(`location.hash = '#/settings/seerr'`);
   check('Seerr bleibt verbunden, "Verbunden über" nennt die externe Adresse', await waitFor(`!!document.querySelector('.settings-panel .status-row[data-state=connected]') && document.querySelector('.settings-panel').innerText.includes(${JSON.stringify(ALT)})`, 8000));
   await ctx.wait(500);

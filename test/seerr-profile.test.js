@@ -67,7 +67,7 @@ function make({ codec, language, checkTimeoutMs, systemNotify, rankingsIo } = {}
   const mem = memoryConfig(null, codec);
   const net = fakeNet();
   const io = memoryIo();
-  const backend = createBackend({ config: mem.config, notifyIo: io, systemNotify, rankingsIo, fetch: (...a) => net.fetch(...a), appVersion: () => '1.2.9', locale: () => language ?? 'de-DE', deviceName: 'Test', ...(checkTimeoutMs ? { checkTimeoutMs } : {}) });
+  const backend = createBackend({ config: mem.config, lateAnswerMs: 3000, notifyIo: io, systemNotify, rankingsIo, fetch: (...a) => net.fetch(...a), appVersion: () => '1.2.9', locale: () => language ?? 'de-DE', deviceName: 'Test', ...(checkTimeoutMs ? { checkTimeoutMs } : {}) });
   return { backend, net, config: mem.config, mem, io };
 }
 const login = (b, user) => b.login({ url: 'http://jf.test', username: user, password: 'pw' });

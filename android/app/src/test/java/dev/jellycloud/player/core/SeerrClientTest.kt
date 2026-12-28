@@ -66,6 +66,26 @@ class SeerrClientTest {
         }
     }
 
+    /** Wie bei Jellyfin (`JellyfinClientTest.ausfallWirdGemeldet`): auch eine Webseite statt der Antwort heisst, dass Seerr nicht zu erreichen ist. */
+    @Test fun ausfallWirdGemeldet() = runBlocking {
+        MockWebServer().use { web ->
+            web.start()
+            var reports = 0
+            val c = SeerrClient(web.url("/").toString(), "sitzung", onTrouble = { reports++ })
+            suspend fun ask(answer: MockResponse, by: SeerrClient = c): Pair<Int, Boolean> {
+                reports = 0
+                web.enqueue(answer)
+                val e = runCatching { by.me() }.exceptionOrNull()
+                return reports to (e != null && ConnectionTrouble.isConnectionError(e))
+            }
+            fun page() = MockResponse().setHeader("Content-Type", "text/html").setBody("<html></html>")
+            for (code in listOf(401, 404, 500)) assertEquals("$code", 0 to false, ask(MockResponse().setResponseCode(code)))
+            for (code in listOf(502, 503, 522)) assertEquals("$code", 1 to true, ask(MockResponse().setResponseCode(code)))
+            assertEquals("Webseite", 1 to true, ask(page()))
+            assertEquals("die Pruefung", 0 to true, ask(page(), c.checking))
+        }
+    }
+
     @Test fun sucheUndAbgleich() = runBlocking {
         val c = signedIn()
         val found = c.search("glass")

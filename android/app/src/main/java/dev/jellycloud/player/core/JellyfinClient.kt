@@ -19,6 +19,7 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -66,6 +67,14 @@ object Http {
     }
     /** Nur fuer das Finden eines Servers ohne Anmeldung (Weiterleitung auf /stable/web/ eines Demo-Servers). */
     val probing: OkHttpClient by lazy { shared.newBuilder().followRedirects(true).followSslRedirects(true).build() }
+    /**
+     * Fuer die Pruefung einer bekannten Adresse, von Jellyfin wie von Seerr: die Antwort darf spaet kommen (`LateAnswer`), auch der Aufbau der Verbindung. Eigene
+     * Plaetze: je Rechner laufen hoechstens fuenf Anfragen zugleich, und an einem stummen Server hielten die der Seiten sie alle besetzt.
+     */
+    val checking: OkHttpClient by lazy {
+        shared.newBuilder().dispatcher(Dispatcher()).connectTimeout(ServerAddresses.LATE_MS, TimeUnit.MILLISECONDS)
+            .readTimeout(ServerAddresses.LATE_MS, TimeUnit.MILLISECONDS).build()
+    }
 }
 
 private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
@@ -95,8 +104,13 @@ class JellyfinClient(
     val clientName: String = "Jellycloud",
     private val http: OkHttpClient = Http.shared,
     origin: String? = null,
-    /** Der Server leitete eine Anfrage um (`JellyfinError.isRedirect`), aus einem beliebigen Faden gerufen. Was die Seite mit dem Fehler tut, ist ihre Sache. */
-    private val onRedirect: (JellyfinClient) -> Unit = {},
+    /**
+     * Eine Anfrage erreichte den Server nicht (`ConnectionTrouble.isConnectionError`: keine Antwort, ein Zwischenrechner oder eine Webseite statt seiner, eine
+     * Umleitung), aus einem beliebigen Faden gerufen. Was die Seite mit dem Fehler tut, ist ihre Sache; viele verschweigen ihn.
+     */
+    private val onTrouble: ((JellyfinClient) -> Unit)? = null,
+    /** So lange darf jede Anfrage mindestens dauern (`checking`). */
+    private val patienceMs: Long = 0,
 ) : CastServer {
     override val baseUrl: String = baseUrl.trimEnd('/')
     /**
@@ -106,7 +120,18 @@ class JellyfinClient(
     val origin: String = (origin ?: baseUrl).trimEnd('/')
     val deviceName: String = asciiOnly(deviceName)
 
-    fun withSession(token: String?, userId: String?) = JellyfinClient(baseUrl, token, userId, deviceId, clientVersion, deviceName, clientName, http, origin, onRedirect)
+    private fun copy(token: String? = this.token, userId: String? = this.userId, http: OkHttpClient = this.http,
+                     onTrouble: ((JellyfinClient) -> Unit)? = this.onTrouble, patienceMs: Long = this.patienceMs) =
+        JellyfinClient(baseUrl, token, userId, deviceId, clientVersion, deviceName, clientName, http, origin, onTrouble, patienceMs)
+
+    fun withSession(token: String?, userId: String?) = copy(token, userId)
+
+    /** Dieselbe Verbindung fuer ihre eigene Pruefung (`Http.checking`): was dabei scheitert, stoesst keine weitere an. */
+    val checking: JellyfinClient by lazy { copy(http = Http.checking, onTrouble = null, patienceMs = ServerAddresses.LATE_MS) }
+    /** Dieselbe Verbindung fuer Fragen, die sich alle paar Sekunden wiederholen: jeder Fehlschlag loeste sonst eine Pruefung aus, viel oefter als ihr Takt. */
+    private val polling: JellyfinClient by lazy { copy(onTrouble = null) }
+    /** Was ueber diese Verbindung zuletzt nicht zu laden war. */
+    val failedLoads = FailedLoads()
 
     val artwork: Artwork by lazy { Artwork(this.baseUrl) }
 
@@ -164,16 +189,17 @@ class JellyfinClient(
         val req = Request.Builder().url(url).method(method, requestBody)
             .header("Authorization", authorization).header("Accept", "application/json").build()
         val call = http.newCall(req)
-        call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
+        call.timeout().timeout(maxOf(timeoutMs, patienceMs), TimeUnit.MILLISECONDS)
         return try {
-            call.read(read)
-        } catch (e: JellyfinError) {
-            if (e.isRedirect) onRedirect(this)
-            throw e
-        } catch (e: InterruptedIOException) {
-            throw JellyfinError(t("Zeitüberschreitung bei der Anfrage", "The request timed out"), code = JellyfinError.Code.TIMEOUT, cause = e)
+            failedLoads.track(method, url) { call.read(read) }
         } catch (e: IOException) {
-            throw JellyfinError(t("Netzwerkfehler", "Network error") + ": ${e.message ?: e.javaClass.simpleName}", code = JellyfinError.Code.OFFLINE, cause = e)
+            val error = when (e) {
+                is JellyfinError -> e
+                is InterruptedIOException -> JellyfinError(t("Zeitüberschreitung bei der Anfrage", "The request timed out"), code = JellyfinError.Code.TIMEOUT, cause = e)
+                else -> JellyfinError(t("Netzwerkfehler", "Network error") + ": ${e.message ?: e.javaClass.simpleName}", code = JellyfinError.Code.OFFLINE, cause = e)
+            }
+            if (ConnectionTrouble.isConnectionError(error)) onTrouble?.invoke(this)
+            throw error
         }
     }
 
@@ -370,8 +396,8 @@ class JellyfinClient(
 
     /**
      * Der Titel der Mediathek zu einem Titel von Seerr (`LibraryMatch`, Apple `libraryItem(for:steps:)`): geht die Wege der Reihe nach und nimmt den
-     * ersten Eintrag, den die Regeln am Eintrag bestaetigen (Art, Kennung, Name). Ergebnis mit dem Weg, der ihn fand; null, wenn keiner. Ein Weg, den
-     * der Server nicht beantwortet, gilt als ohne Treffer. Wirft nur bei 401.
+     * ersten Eintrag, den die Regeln am Eintrag bestaetigen (Art, Kennung, Name). Ergebnis mit dem Weg, der ihn fand; null, wenn keiner. Ein Weg, bei dem
+     * der Server einen Fehler meldet, gilt als ohne Treffer. Wirft bei 401 und wenn er gar nicht antwortet: dann weiss niemand, ob es den Titel gibt.
      */
     suspend fun libraryItem(steps: List<LibraryMatch.Step>, movie: Boolean, tmdbId: Int?): Pair<BaseItem, LibraryMatch.Step>? {
         val kind = if (movie) "Movie" else "Series"
@@ -385,7 +411,10 @@ class JellyfinClient(
                     is LibraryMatch.Step.Title -> getItems(mapOf("searchTerm" to step.title, "includeItemTypes" to kind, "recursive" to "true", "limit" to "20",
                         "fields" to fields)).items
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: JellyfinError) { if (e.isUnauthorized) throw e; emptyList() }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: JellyfinError) {
+                if (e.isUnauthorized || ConnectionTrouble.isConnectionError(e)) throw e
+                emptyList()
+            }
             LibraryMatch.pick(step, items, movie, tmdbId)?.let { return it to step }
         }
         return null
@@ -485,12 +514,12 @@ class JellyfinClient(
 
     suspend fun sessionsOverview(): JsonArray {
         if (userId == null) return JsonArray(emptyList())
-        return (json("GET", "/Sessions", mapOf("ActiveWithinSeconds" to "960"), timeoutMs = 8_000) as? JsonArray) ?: JsonArray(emptyList())
+        return (polling.json("GET", "/Sessions", mapOf("ActiveWithinSeconds" to "960"), timeoutMs = 8_000) as? JsonArray) ?: JsonArray(emptyList())
     }
 
     /** Wann sich ein Geraet zuletzt bei diesem Server gemeldet hat, wie er es nennt; null: nie. */
     override suspend fun lastSeen(deviceId: String): String? =
-        (json("GET", "/Sessions", mapOf("deviceId" to deviceId), timeoutMs = 8_000) as? JsonArray).orEmpty()
+        (polling.json("GET", "/Sessions", mapOf("deviceId" to deviceId), timeoutMs = 8_000) as? JsonArray).orEmpty()
             .mapNotNull { ((it as? JsonObject)?.get("LastActivityDate") as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.maxOrNull()
 
     suspend fun sendPlaystate(sessionId: String, command: String) {

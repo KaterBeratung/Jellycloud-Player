@@ -240,17 +240,20 @@ module.exports = async (ctx) => {
   check('Still nachgeladen: das Banner bleibt stehen, das Herz der Serie folgt dem Server', followed && (await ctx.run(`document.querySelector('.home .hero')._live === 1`)) && (await slidesNow()).length === asParts.length, String(followed));
   state.fav.delete(seriesId);
   // Die Neuzugaenge kommen, die Abfrage der Serien scheitert: das Banner bleibt, wie es ist (bis 1.2.128 verlor es die Folien der neuen Staffel und Folge)
+  // Sie scheitert auch beim zweiten Mal: antwortet der Server sonst, laedt die App nach einem Fehler von selbst einmal nach (connection.js missed)
   const standing = JSON.stringify(await slidesNow());
-  state.faults.items = { how: '503', left: 1 };
+  const broken = () => state.log.filter((l) => l.at.startsWith('fault 503')).length;
+  const broken0 = broken();
+  state.faults.items = { how: '503' };
   await ctx.run(`import('./js/actions.js').then((m) => m.contentChanged())`);
-  await (async () => { const end = Date.now() + 8000; while (Date.now() < end && state.faults.items) await ctx.wait(60); })();
+  await (async () => { const end = Date.now() + 8000; while (Date.now() < end && broken() < broken0 + 2) await ctx.wait(60); })();
   await ctx.wait(900);
-  check('Still nachgeladen, die Abfrage der Serien scheitert: ihre Folien bleiben, das Banner steht', !state.faults.items && JSON.stringify(await slidesNow()) === standing && (await ctx.run(`document.querySelector('.home .hero')._live === 1`)), JSON.stringify((await slidesNow()).map((x) => x.title)));
+  check('Still nachgeladen, die Abfrage der Serien scheitert: ihre Folien bleiben, das Banner steht', broken() >= broken0 + 2 && JSON.stringify(await slidesNow()) === standing && (await ctx.run(`document.querySelector('.home .hero')._live === 1`)), JSON.stringify((await slidesNow()).map((x) => x.title)));
   // Schon beim ersten Laden: das Banner steht ohne diese beiden Serien und holt sie nach
-  state.faults.items = { how: '503', left: 1 };
   await relogin();
   const titles = (slides) => slides.map((x) => x.title);
   const without = titles(await slidesNow());
+  delete state.faults.items;
   const late = await waitFor(`JSON.stringify([...document.querySelectorAll('.home .hero-slide .hero-link')].map((a) => a.getAttribute('aria-label'))) === ${JSON.stringify(JSON.stringify(titles(asParts)))}`, 36000);
   check('Scheitert sie beim ersten Laden: das Banner steht ohne die beiden Serien, nach einer halben Minute kommen sie von selbst', without.length > 0 && titles(newSeries).slice(0, 2).every((x) => !without.includes(x)) && late, JSON.stringify({ without, late }));
   state.latestParts = false;

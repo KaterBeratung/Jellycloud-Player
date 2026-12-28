@@ -8,6 +8,7 @@
      keine Anfrage (src/main/net-fetch.js). Jede andere Antwort des Servers (500, 404) ist keiner, ebenso 401.
    - Lehnt unter der Adresse ein anderer Jellyfin die Anmeldung ab (dieselbe Adresse in einem fremden Netz), gilt sie weiter: ein Verbindungsfehler mit
      eigenem Satz. Er nennt auch den anderen Grund, einen neu eingerichteten Server: dort hilft kein neuer Versuch, nur eine neue Anmeldung.
+   - Solange ein Dienst nicht antwortet, sieht die App von selbst nach ihm: ein Takt fuer alle Seiten (pulseAsks; der Zeitgeber steht in connection.js).
    - Windows zeigt wie der Mac immer „keine Antwort“: ob das Netz fehlt, sagt erst das Betriebssystem (Android: core/ConnectionTrouble.kt).
    Laeuft als CommonJS (Hauptprozess, Tests) und als klassisches Skript (window.JCConnectionTrouble). */
 (function (root, factory) {
@@ -26,7 +27,7 @@
   const isRedirect = (status) => status >= 300 && status < 400;
 
   /** Fehlercodes, die sagen, dass der Server gar nicht erreicht wurde (src/shared/jellyfin.js, seerr.js, backend.js). */
-  const NETWORK_CODES = new Set(['OFFLINE', 'TIMEOUT', 'NOT_JELLYFIN', 'OTHER_SERVER']);
+  const NETWORK_CODES = new Set(['OFFLINE', 'TIMEOUT', 'NOT_JELLYFIN', 'OTHER_SERVER', 'MOVED']);
 
   /**
    * Sagt der Fehler, dass die Verbindung fehlt? Falsch fuer jede Antwort des Servers (auch 500, 404) und fuer die abgelaufene Anmeldung (401, 403).
@@ -78,5 +79,22 @@
     return { text: first ?? t('trouble.unexpected'), symbol: 'warning', shortened: first !== String(message ?? '').trim() };
   }
 
-  return { BRIEF_LIMIT, isGatewayStatus, isRedirect, isConnectionError, situation, LOOK, fromMessage, brief, retryNotice };
+  /** So lange nach dem Ende einer Pruefung fragt der Takt einen Dienst noch einmal, der nicht antwortete. */
+  const PULSE_MS = 10 * 1000;
+
+  /** Seerr antwortet nicht, oder nicht brauchbar (HTTP 500): die Seiten sagen beides gleich. */
+  const seerrIsOut = (state) => state === 'unreachable' || state === 'failed';
+
+  /**
+   * Welche Dienste der Takt fragt: nur, wer nicht antwortet, und nur, solange jemand angemeldet und die App zu sehen ist. Eine abgelehnte Anmeldung ist kein
+   * Ausfall. Unter dem Player ruht er (sein Ende sieht ohnehin nach), und nie laeuft er neben einer anderen Pruefung.
+   * @param {{visible: boolean, loggedIn: boolean, playing: boolean, checking: boolean, jellyfin: string, seerr: string}} now jellyfin, seerr: der Stand der Dienste
+   * @returns {('jellyfin'|'seerr')[]} keiner: der Takt ruht
+   */
+  function pulseAsks({ visible, loggedIn, playing, checking, jellyfin, seerr }) {
+    if (!visible || !loggedIn || playing || checking) return [];
+    return [...(jellyfin === 'unreachable' ? ['jellyfin'] : []), ...(seerrIsOut(seerr) ? ['seerr'] : [])];
+  }
+
+  return { BRIEF_LIMIT, isGatewayStatus, isRedirect, isConnectionError, situation, LOOK, fromMessage, brief, retryNotice, PULSE_MS, seerrIsOut, pulseAsks };
 });

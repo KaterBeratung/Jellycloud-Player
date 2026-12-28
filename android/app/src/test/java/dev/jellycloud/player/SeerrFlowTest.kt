@@ -996,6 +996,21 @@ class SeerrFlowTest {
         waitText("Noch 1 von 5 Anfragen in 7 Tagen.")
     }
 
+    /** Meldet sich im selben Profil ein anderes Konto bei Seerr an, laden die offenen Seiten eines Titels und einer Person mit dessen Sitzung neu. */
+    @Test fun offeneSeitenMitDemNeuenKonto() {
+        connected()
+        fun loads(path: String) = Regex("\"seerr:GET $path\"").findAll(state()).count()
+        for ((page, path) in listOf(Page.SeerrTitle("movie", 603) to "/movie/603", Page.SeerrPerson(9202, "Mara Ellison") to "/person/9202/combined_credits")) {
+            push(page)
+            waitServer { loads(path) == 1 }
+            settle()
+            onMain { model().seerr.connect(mock, "demo2", "demo") }
+            waitServer { loads(path) == 2 }
+            onMain { model().seerr.connect(mock, "demo", "demo") }
+            settle()
+        }
+    }
+
     /** Ebenso nach einem Ausfall: antwortet Seerr wieder, steht gleich die Liste da (bis 1.2.127 erst noch einmal der alte Fehler). */
     @Test fun nachDemAusfallStehtDieListe() {
         debug("/__debug/requests?count=1&open=1")

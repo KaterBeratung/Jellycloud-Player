@@ -4,7 +4,7 @@ import { state } from './state.js';
 import { openModal, toastNotDone } from './ui.js';
 import { playItem } from './actions.js';
 import { api, imgUrl, itemHref, landscapeOf } from './api.js';
-import { askServer } from './connection.js';
+import { askServer, serverState } from './connection.js';
 import { feed, publish, subscribe, pausedOf, isSending, togglePause } from './sessions-feed.js';
 import { bottomCard } from './bottom-card.js';
 import { castPlaying, subscribeCast } from './google-cast-state.js';
@@ -20,7 +20,8 @@ import { castPlaying, subscribeCast } from './google-cast-state.js';
  *   uebernehmen) und "Hier fortsetzen" (holt die Wiedergabe hierher, klappt zu und zeigt den Kreisel in der Kapsel). Auf- und Zuklappen: bottom-card.js.
  * - Ein Bedienelement ueber dem Inhalt (Glas), kein Teil der Seite: es schiebt nichts; solange es zu sehen ist, bekommt das Ende der Seite Platz.
  * - Abfrage alle 5 s (eine fuer die Angebote und "Laeuft gerade", sessions-feed.js), nur solange eine dieser Seiten vorne ist: nicht im Hintergrund, nicht
- *   waehrend hier gespielt wird. Die Kapsel erscheint nur mit eingeschalteter Einstellung; "Laeuft gerade" gilt unabhaengig davon.
+ *   waehrend hier gespielt wird, nicht solange der Server nicht antwortet. Die Kapsel erscheint nur mit eingeschalteter Einstellung; "Laeuft gerade" gilt
+ *   unabhaengig davon.
  * - Uebertraegt dieses Geraet selbst (google-cast.js), steht dessen Kapsel an dieser Stelle.
  * Regeln und Ablauf: src/shared/handoff.js. Die Rueckseite steuert nur Sitzungen des eigenen Kontos.
  */
@@ -245,17 +246,13 @@ export function handoffOffer() {
   async function tick() {
     if (!allowed()) return; // anderes Profil: der Rahmen des vorigen steht noch einen Augenblick (app.js boot), fragt aber nicht mehr
     const mine = generation;
-    try {
-      const r = await window.jc.handoffOverview();
-      if (mine !== generation) return;
-      const now = Date.now();
-      publish({ own: r.own, streams: r.streams, offers: Handoff.offers(r.sessions, { ...r.own, now }) });
-    } catch {
-      if (mine !== generation) return;
-      // Das letzte Angebot bleibt nur, solange es selbst noch frisch ist; "Laeuft gerade" ebenso
-      const fresh = (s) => s.lastActivity !== null && Date.now() - s.lastActivity <= Handoff.IDLE_S * 1000;
-      publish({ own: feed.own, streams: feed.streams.filter(fresh), offers: feed.offers.filter(fresh) });
-    }
+    // Antwortet der Server nicht, sieht der Takt nach ihm (connection.js); diese Abfrage ruht solange
+    const r = serverState() === 'unreachable' ? null : await askServer(() => window.jc.handoffOverview(), 'handoffOverview').catch(() => null);
+    if (mine !== generation) return;
+    if (r) return publish({ own: r.own, streams: r.streams, offers: Handoff.offers(r.sessions, { ...r.own, now: Date.now() }) });
+    // Das letzte Angebot bleibt nur, solange es selbst noch frisch ist; "Laeuft gerade" ebenso
+    const fresh = (s) => s.lastActivity !== null && Date.now() - s.lastActivity <= Handoff.IDLE_S * 1000;
+    publish({ own: feed.own, streams: feed.streams.filter(fresh), offers: feed.offers.filter(fresh) });
   }
 
   function loop(mine) {

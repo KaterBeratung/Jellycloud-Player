@@ -43,7 +43,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.DisposableEffect
@@ -217,7 +216,7 @@ private fun RetryButton(retry: suspend () -> String?, message: String, place: Re
     val capsule = LocalRetryCapsule.current
     val line = if (tv) LocalRetryFeedback.current ?: remember { RetryFeedback() } else null
     val stillThere = LocalRetryStillThere.current
-    val reconnect = LocalRetryConnection.current
+    val withConnection = LocalRetryConnection.current
     val focus = remember { FocusRequester() }
     val button = @Composable {
         SecondaryButton(stringResource(R.string.try_again), onClick = {
@@ -225,14 +224,9 @@ private fun RetryButton(retry: suspend () -> String?, message: String, place: Re
                 retrying = true
                 val attempt = line?.begin(place)
                 scope.launch(NonCancellable) {
-                    val connection = reconnect?.let { async { it() } }
-                    val (failure, reloads) = try {
-                        val failure = retry()
-                        failure to (failure != null && connection?.await() == true)
-                    } finally { retrying = false }
+                    val failure = try { withConnection(retry) } finally { retrying = false }
                     when {
-                        // Unter der anderen Adresse geht es weiter: der alte Grund gilt nicht mehr
-                        failure == null || reloads -> attempt?.let { line.end(it) }
+                        failure == null -> attempt?.let { line.end(it) }
                         line != null && attempt != null -> {
                             ConnectionTrouble.logRetryFailure(failure)
                             line.finish(attempt, place, ConnectionTrouble.retryNotice(failure), stillThere(place))

@@ -87,14 +87,14 @@ const fetchSeerr = (fetchImpl, url, init, timeoutMs) => reach(init, (o) => Http.
 /**
  * Findet einen erreichbaren Seerr-Server (GET /api/v1/status ist oeffentlich); leitet eine Adresse um, gilt die, unter der Seerr antwortet (asked ist die
  * gefragte). Im Fehlerfall zaehlt, was am meisten sagt: eine Antwort (auch eine mit einem Zertifikat, das nicht gilt) vor einer abgelaufenen Frist vor gar
- * keiner Verbindung (wie probeServer in jellyfin.js). signal: bricht die Suche ab.
+ * keiner Verbindung (wie probeServer in jellyfin.js). signal: bricht die Suche ab; timeoutMs: Frist je Frage.
  */
-async function probeSeerr(input, fetchImpl = globalThis.fetch, signal = undefined) {
+async function probeSeerr(input, fetchImpl = globalThis.fetch, signal = undefined, timeoutMs = 6000) {
   const rank = (e) => ({ OFFLINE: 0, TIMEOUT: 1 })[e.code] ?? 2;
   let best = null;
   for (const candidate of candidateSeerrUrls(input)) {
     try {
-      const { url, res, text } = await reach({ headers: { Accept: 'application/json' }, signal }, (o) => Http.locate(fetchImpl, candidate, '/api/v1/status', o, 6000));
+      const { url, res, text } = await reach({ headers: { Accept: 'application/json' }, signal }, (o) => Http.locate(fetchImpl, candidate, '/api/v1/status', o, timeoutMs));
       if (!res.ok) throw new SeerrError(say(`Unter dieser Adresse antwortet kein Seerr (HTTP ${res.status})`, `No Seerr server responds at this address (HTTP ${res.status})`), { status: res.status });
       const version = Http.parseJson(text)?.version;
       if (typeof version !== 'string') throw new SeerrError(say('Das ist kein Seerr-Server', 'This isn’t a Seerr server'));

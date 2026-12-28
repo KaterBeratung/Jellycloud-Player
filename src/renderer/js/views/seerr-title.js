@@ -1,7 +1,7 @@
 import { arrange, h, icon, tabStops } from '../dom.js';
 import { t, tn, getLocale } from '../i18n.js';
 import { state } from '../state.js';
-import { tmdbImage } from '../api.js';
+import { seerrApi, tmdbImage } from '../api.js';
 import { fillHeadMeta, infoBlock, logoTitle, moreButton, onWidthChange, openMenu, pageStatus, row, showPageStatus, toast } from '../ui.js';
 import { seerrTitleTag } from '../tags.js';
 import { openOrReturn } from '../router.js';
@@ -297,7 +297,7 @@ export function seerrTitleView({ type, id }) {
     watchBusy = true;
     title.onWatchlist = next;
     try {
-      await window.jc.seerrSetWatchlist({ on: next, mediaType, tmdbId, title: titleText() });
+      await seerrApi.seerrSetWatchlist({ on: next, mediaType, tmdbId, title: titleText() });
       toast(t(next ? 'seerr.page.watchlistAdded' : 'seerr.page.watchlistRemoved'), { symbol: next ? 'bookmark-fill' : 'bookmark' }); // im Menue sieht man den neuen Stand erst beim naechsten Oeffnen
       document.dispatchEvent(new CustomEvent('seerr-changed'));
     } catch (e) {
@@ -340,10 +340,16 @@ export function seerrTitleView({ type, id }) {
 
   // Weitere Titel: Filmreihe, Empfohlen, Aehnliche Titel (je mit Stand; eine Karte oeffnet die Mediathek oder die Seite bei Seerr)
   const relatedHost = h('div', { class: 'seerr-related' });
-  const extras = { recommended: [], similar: [], collection: [], imdb: null };
+  const extras = {}; // je Art, was Seerr dazu nannte; was fehlt, kam noch nicht
+  const EXTRAS = {
+    recommended: () => seerrApi.seerrRelated({ mediaType, tmdbId, kind: 'recommendations' }),
+    similar: () => seerrApi.seerrRelated({ mediaType, tmdbId, kind: 'similar' }),
+    collection: async () => (details.collection ? (await seerrApi.seerrCollection(details.collection.id)).filter((x) => x.id !== tmdbId) : []),
+    imdb: async () => (movie ? seerrApi.seerrImdb(tmdbId) : null)
+  };
   function paintRelated() {
-    const rowOf = (title, list) => (list.length ? row(title, list, { render: (r, i) => requestCard(r, i) }) : null);
-    relatedHost.replaceChildren(...[rowOf(details?.collection?.name ?? t('seerr.page.collection'), extras.collection), rowOf(t('seerr.page.recommended'), extras.recommended), rowOf(t('detail.similar'), extras.similar)].filter(Boolean));
+    const rowOf = (kind, title) => (extras[kind]?.length ? section(kind, extras[kind], () => row(title, extras[kind], { render: (r, i) => requestCard(r, i) })) : null);
+    arrange(relatedHost, [rowOf('collection', details.collection?.name ?? t('seerr.page.collection')), rowOf('recommended', t('seerr.page.recommended')), rowOf('similar', t('detail.similar'))].filter(Boolean));
   }
 
   // ---------- Laden ----------
@@ -351,7 +357,7 @@ export function seerrTitleView({ type, id }) {
   /** Holt die Einzelheiten von Seerr: null, wenn sie da sind, sonst der Fehler (der bisherige Stand bleibt). Eine ueberholte Abfrage antwortet mit der juengsten. */
   function loadDetails() {
     const mine = (async () => {
-      const [d, failure] = await window.jc.seerrDetails({ mediaType, mediaId: tmdbId }).then((x) => [x, null], (e) => [null, e]);
+      const [d, failure] = await seerrApi.seerrDetails({ mediaType, mediaId: tmdbId }).then((x) => [x, null], (e) => [null, e]);
       detailsChecked = true;
       if (mine !== latest) return latest;
       if (d) {
@@ -364,19 +370,18 @@ export function seerrTitleView({ type, id }) {
     return mine;
   }
 
-  /** Was unter der Besetzung steht, nebeneinander und zusammen gesetzt (die Seite ordnet sich darunter einmal). Scheitert eine Abfrage, bleibt die Reihe weg. */
+  let extrasRun = null;
+  /**
+   * Was unter der Besetzung steht, nebeneinander und zusammen gesetzt (die Seite ordnet sich darunter einmal). Scheitert eine Abfrage, bleibt die Reihe weg, bis
+   * die Seite wieder nachlaedt: dann fragt sie nur nach dem, was fehlt.
+   */
   async function loadExtras() {
-    const [r, s, c, i] = await Promise.all([
-      window.jc.seerrRelated({ mediaType, tmdbId, kind: 'recommendations' }).catch(() => null),
-      window.jc.seerrRelated({ mediaType, tmdbId, kind: 'similar' }).catch(() => null),
-      details.collection ? window.jc.seerrCollection(details.collection.id).catch(() => null) : [],
-      movie ? window.jc.seerrImdb(tmdbId).catch(() => null) : null
-    ]);
+    const missing = Object.keys(EXTRAS).filter((kind) => !(kind in extras));
+    if (!missing.length || extrasRun) return;
+    extrasRun = Promise.all(missing.map((kind) => EXTRAS[kind]().then((found) => (extras[kind] = found), () => {})));
+    await extrasRun;
+    extrasRun = null;
     if (destroyed) return;
-    if (r) extras.recommended = r;
-    if (s) extras.similar = s;
-    if (c) extras.collection = c.filter((x) => x.id !== tmdbId);
-    extras.imdb = i ?? null;
     paintRelated();
     paintSections();
   }
@@ -392,7 +397,7 @@ export function seerrTitleView({ type, id }) {
 
   async function loadQuota() {
     if (!seerrUser()) return;
-    const run = (quotaRun = window.jc.seerrQuota().catch(() => null));
+    const run = (quotaRun = seerrApi.seerrQuota().catch(() => null));
     const found = await run;
     if (run !== quotaRun) return; // eine neuere Abfrage laeuft
     quotaRun = null;
@@ -479,7 +484,7 @@ export function seerrTitleView({ type, id }) {
     paintActions();
     const before = status;
     try {
-      const r = await window.jc.seerrRequest({ mediaType, mediaId: tmdbId, ...(seasons ? { seasons } : {}) });
+      const r = await seerrApi.seerrRequest({ mediaType, mediaId: tmdbId, ...(seasons ? { seasons } : {}) });
       status = r?.mediaStatus ?? SeerrState.SEERR_MEDIA.PENDING;
       await afterRequest();
     } catch (e) {
@@ -554,11 +559,13 @@ export function seerrTitleView({ type, id }) {
 
   let loading = null;
   const load = () => (loading ??= build().finally(() => (loading = null)));
+  /** Seerr ist wieder da: fragte die Seite noch davor, danach noch einmal, wenn es nichts wurde. */
+  const loadAgain = () => (loading ? loading.then(() => details || destroyed || load()) : load());
   load();
 
   /** Still nachladen: Stand, Staffeln und Kontingent, und ob der Titel inzwischen in der Mediathek liegt. Was die Seite gerade selbst aendert, zaehlt mehr. */
   async function refresh() {
-    if (!details) return void load();
+    if (!details) return void loadAgain();
     if (busy || watchBusy || loading) return;
     const failure = await loadDetails();
     if (destroyed || busy) return;
@@ -566,6 +573,7 @@ export function seerrTitleView({ type, id }) {
     loadQuota();
     paintHead();
     paintSections();
+    loadExtras();
     if (libraryItem || !SeerrState.isPresent(status)) return;
     thoroughDone = false; // noch einmal alle Wege; ohne Platzhalter, die Reihe steht ja schon
     findLibraryItem().then(findLibraryItemThoroughly);
@@ -579,8 +587,9 @@ export function seerrTitleView({ type, id }) {
     if (!connected || before) return;
     // Seerr antwortet wieder (angemeldet, erreichbar): nachholen, was ohne ihn fehlte. Ein neuer Aufbau fragt das Kontingent selbst; laeuft er schon, tat er es
     // noch ohne Konto
-    if (!details && !loading) load();
-    else if (!quota) loadQuota();
+    if (details) loadExtras();
+    else loadAgain();
+    if (!quota && !quotaRun) loadQuota();
   };
   document.addEventListener('connection-state', onConnection);
 

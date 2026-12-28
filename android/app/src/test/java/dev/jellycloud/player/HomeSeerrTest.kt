@@ -24,10 +24,10 @@ import dev.jellycloud.player.core.HomeRowSetup
 import dev.jellycloud.player.core.HomeRows
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.MyRequests
-import dev.jellycloud.player.core.Notifications
 import dev.jellycloud.player.core.Rankings
 import dev.jellycloud.player.core.SeerrClient
 import dev.jellycloud.player.core.SeerrOwner
+import dev.jellycloud.player.core.ServerAddresses
 import dev.jellycloud.player.ui.home.HomeStore
 import dev.jellycloud.player.ui.home.NumeralGlows
 import dev.jellycloud.player.ui.home.NumeralLayouts
@@ -707,7 +707,7 @@ class HomeSeerrTest {
 
         debug("requests?count=1&open=1")
         debug("mode?set=ok")
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(Notifications.INTERVAL_MS + 1_000))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ServerAddresses.RETRY_MS))
         screen.waitUntil(20_000) { status() == SeerrHub.Status.CONNECTED }
         requests("Anfrage 90003", "Anfrage 90002", "Anfrage 90001")
         screen.waitUntil(20_000) { reachable(HomeRows.TRENDING) }

@@ -62,6 +62,8 @@ module.exports = async (ctx) => {
   const reqStatus = () => ctx.run(`(() => { const st = document.querySelector('.requests .page-status'); return { kind: st?.dataset.kind ?? '', title: st?.querySelector('h3')?.textContent ?? '', btn: st?.querySelector('.ps-action .btn')?.textContent ?? '', href: st?.querySelector('.ps-action .btn')?.getAttribute('href') ?? null }; })()`);
   const seerrNow = () => ctx.run(`window.jc.seerrCheck().then((r) => r.seerr)`);
   const toHome = () => go('#/home', `!!document.querySelector('.home .rows .row:not(.skeleton)')`);
+  /** Haelt den Takt der App an (connection.js: 10 s nach jeder Pruefung), damit nur der Klick etwas bewirkt; tools/shots/outage-return.js prueft ihn selbst. */
+  const holdPulse = (on) => ctx.run(`(() => { const real = (window.__realTimeout ??= window.setTimeout); window.setTimeout = ${on} ? (fn, ms, ...rest) => (ms === 10000 ? 0 : real(fn, ms, ...rest)) : real; })()`);
 
   // ---------- Verbinden in den Einstellungen ----------
   await go('#/settings/seerr', `!!document.querySelector('.settings-panel input[type=password]')`);
@@ -90,6 +92,7 @@ module.exports = async (ctx) => {
   check('Suche bei Seerr mit language=de (Sprache der App)', langs.length >= 1 && langs.every((v) => v === 'de'), JSON.stringify(langs));
 
   // ---------- Seerr nicht erreichbar ----------
+  await holdPulse(true);
   SEERR.mode = 'down';
   await go('#/requests', `document.querySelector('.requests .page-status h3')?.textContent === 'Über den Wolken ist gerade niemand'`);
   rq = await reqStatus();
@@ -108,6 +111,8 @@ module.exports = async (ctx) => {
   SEERR.mode = 'ok';
   await clickText('.requests .ps-action .btn', 'Erneut versuchen');
   check('Anfragen: "Erneut versuchen" nach der Rueckkehr von Seerr zeigt wieder den verbundenen Stand', await waitFor(`document.querySelector('.requests .page-status h3')?.textContent === 'Keine offenen Anfragen'`, 6000), JSON.stringify(await reqStatus()));
+
+  await holdPulse(false);
 
   // ---------- Anmeldung abgelaufen ----------
   SEERR.sid = `mock-seerr-sid-${Date.now().toString(36)}`; // wie /__debug/mode?set=expired: alle bisherigen Sitzungen ungueltig

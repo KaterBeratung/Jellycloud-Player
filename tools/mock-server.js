@@ -162,6 +162,15 @@ function serveVideo(req, res) {
 // downHosts: ausgefallene Adressen (Host-Kopf "Name:Port", POST /__debug/down); mockSockets: offene Verbindungen, damit ein Ausfall auch sie trennt
 const downHosts = new Set();
 const mockSockets = new Set();
+// silentHosts: Adressen, die schweigen, wie ein Server, der erst aufwacht (Host-Kopf -> { gate, ms }, POST /__debug/silent)
+const silentHosts = new Map();
+/** Laesst eine schweigende Adresse wieder sprechen (ohne Angabe alle): wer dort wartet, bekommt jetzt seine Antwort. */
+function endSilence(host) {
+  for (const h of host ? [host] : [...silentHosts.keys()]) {
+    silentHosts.get(h)?.gate.release();
+    silentHosts.delete(h);
+  }
+}
 // redirects: Adressen, die umleiten wie ein Proxy davor (Host-Kopf -> { to, status }, POST /__debug/redirect), etwa von http auf https; beim Server kommt die
 //   Anfrage dann nicht an. serverIds: Adressen, unter denen ein anderer Jellyfin antwortet (Host-Kopf -> Kennung, POST /__debug/server), sonst SERVER_ID
 const redirects = new Map();
@@ -1807,6 +1816,8 @@ function remoteSessions() {
  *   POST /__debug/beside?id=<Fassung>&lang=ara[,fre]   nur mit variants: neben dieser Fassung liegen seit eben Untertiteldateien; alle Spurnummern dahinter
  *                                             ruecken nach, was der Server sich gemerkt hat, nicht. Ohne lang: wieder weg (reset?all=1, variants?on=0: alle)
  *   POST /__debug/down?host=<Name:Port>&on=1|0 bzw. ?clear=1   Adresse ausgefallen (Verbindung bricht ab), andere Adressen bleiben (reset: alle wieder da)
+ *   POST /__debug/silent?host=<Name:Port>&s=<Sekunden>|hold|0 bzw. ?clear=1   Adresse nimmt jede Anfrage an und antwortet erst nach s Sekunden (hold: erst
+ *                                             mit der Freigabe durch 0 oder clear, hoechstens 120 s); der Live-Kanal kommt dort nicht zustande (reset: alle)
  *   POST /__debug/redirect?host=<Name:Port>&to=<Adresse>[&status=302] bzw. ?clear=1   Adresse leitet alles um (Vorgabe 301, Pfad und Abfrage bleiben)
  *   POST /__debug/server?host=<Name:Port>&id=<Kennung> bzw. ?clear=1   unter dieser Adresse antwortet ein anderer Jellyfin, der nur eigene Anmeldungen kennt
  *                                             (beides nimmt jeder Reset zurueck)
@@ -1851,6 +1862,7 @@ function debugControl(p, q) {
     state.imageRev = 0;
     state.latestParts = false;
     downHosts.clear();
+    endSilence();
     redirects.clear();
     serverIds.clear();
     for (const [id, ids] of providerBackup) if (items.has(id)) items.get(id).ProviderIds = ids;
@@ -1993,6 +2005,21 @@ function debugControl(p, q) {
     for (const s of mockSockets) if (downHosts.has(s.jcHost)) s.destroy(); // offene (keep-alive) Verbindungen der ausgefallenen Adresse auch
     return [200, { ok: true, down: [...downHosts] }];
   }
+  // Schweigen statt Abbruch: die Anfrage haengt, bis die Zeit um ist oder der Test sie freigibt. So laesst sich zeigen, was eine spaete Antwort bewirkt
+  if (p === '/__debug/silent') {
+    const host = String(q.get('host') ?? '').toLowerCase();
+    if (q.get('clear')) endSilence();
+    else if (host) {
+      endSilence(host);
+      const ms = q.get('s') === 'hold' ? 120000 : secs(q.get('s'), 120);
+      if (ms) {
+        const gate = makeGate();
+        gate.hold();
+        silentHosts.set(host, { gate, ms });
+      }
+    }
+    return [200, { ok: true, silent: [...silentHosts.keys()] }];
+  }
   // Umleitung wie von einem Proxy vor dem Server (nginx: return 301 https://$host$request_uri) und ein anderer Jellyfin unter einer Adresse; die Steuerung
   // selbst antwortet immer
   if (p === '/__debug/redirect' || p === '/__debug/server') {
@@ -2104,7 +2131,10 @@ function onUpgrade(req, socket) {
   // Die App bricht einen abgelehnten Aufbau oft selbst ab (ECONNRESET): ohne Zuhoerer beendete das den Testserver, im Szenario mit ihm den
   // Hauptprozess der App (Fehlerfenster von Electron, der Lauf blieb stehen: quick-connect, abgelaufene Anmeldung bei der Rueckkehr)
   socket.on('error', () => {});
-  const away = redirects.get(hostOf(req));
+  const host = hostOf(req);
+  if (downHosts.has(host) || silentHosts.has(host)) return socket.destroy();
+  socket.jcHost = host; // faellt die Adresse spaeter aus, reisst auch der Live-Kanal
+  const away = redirects.get(host);
   if (away) return socket.end(`HTTP/1.1 ${away.status} Moved\r\nLocation: ${away.to}${req.url}\r\nContent-Length: 0\r\n\r\n`);
   state.log.push({ at: 'socket:upgrade', path: url.pathname, deviceId: url.searchParams.get('deviceId'), tokenInUrl: /api_key|token/i.test(url.search), authHeader: /Token="/.test(auth) });
   if (url.pathname !== '/socket' || !authed(req) || state.socketRefuse || !req.headers['sec-websocket-key']) {
@@ -2209,6 +2239,8 @@ const server = http.createServer(async (req, res) => {
   const control = p.startsWith('/__debug/');
   if (!control) req.socket.jcHost = host; // Verbindungen der Steuerung trennt ein Ausfall nicht (sonst verloere sie ihre eigene Antwort)
   if (downHosts.has(host) && !control) return req.socket.destroy();
+  const silence = control ? null : silentHosts.get(host);
+  if (silence) await silence.gate.wait(silence.ms);
   const away = control ? null : redirects.get(host);
   if (away) {
     res.writeHead(away.status, { location: away.to + req.url });

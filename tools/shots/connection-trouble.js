@@ -3,6 +3,7 @@
 //    Verbindungsprotokoll; vor dem ersten Versuch kein Hinweis
 //  - "Erneut versuchen" vergeblich: Hinweis "Server antwortet nicht" mit Symbol, die Seite bleibt; ein anderer Fehler (500) mit seiner eigenen kurzen
 //    Meldung; eine Webseite statt des Servers (Anmeldeseite eines WLANs) zaehlt als fehlende Verbindung
+//  - scheitern nur die Listen und die Anmeldung antwortet, laedt die Seite einmal von selbst nach und dann nicht mehr; der Takt der App ruht
 //  - wechselt man waehrend des Versuchs die Seite, kommt kein Hinweis; gelingt er, auch nicht
 //  - Gesehen und Favorit scheitern: der Hinweis sagt, was nicht geschah, und kurz den Grund (Apple `noteNotDone`)
 //  - Startseite, beim ersten Laden kommt nur ein Teil: ohne einen einzigen Titel der Fehler statt "Noch nichts da", sonst steht sie da und holt die
@@ -70,8 +71,11 @@ module.exports = async (ctx) => {
   await waitFor(`!!document.querySelector('.home .rows .row')`, 9000);
 
   // ---------- Mediathek ohne Server ----------
+  // Der Takt der App (connection.js: 10 s nach jeder Pruefung) hier verkuerzt: er darf nicht laufen, solange der Server antwortet
+  await ctx.run(`(() => { const real = (window.__realTimeout = window.setTimeout); window.setTimeout = (fn, ms, ...rest) => real(fn, ms === 10000 ? 400 : ms, ...rest); })()`);
   state.faults.lists = { how: '503', left: null };
   await clearToasts();
+  state.log.length = 0;
   await ctx.run(`location.hash = '#/movies'`);
   check('Mediathek ohne Server: der gemeinsame Hinweis', await waitFor(`document.querySelector('.library .page-status[data-kind="failed"] h3')?.textContent === ${JSON.stringify(W)}`, 9000), JSON.stringify(await status()));
   const s0 = await status();
@@ -80,6 +84,10 @@ module.exports = async (ctx) => {
   await ctx.wait(500);
   check('...der Grund steht im Verbindungsprotokoll', /Keine Verbindung \(keine Antwort\): Mediathek: /.test(logText()), logText().split('\n').slice(-3).join(' | '));
   await ctx.capture(path.join(out, 'CT-01-ohne-server.png'));
+  await ctx.wait(3000);
+  const tries = { lists: state.log.filter((l) => l.at.startsWith('fault 503')).length, checks: state.log.filter((l) => l.at === '/Users/Me').length };
+  check('...die Anmeldung antwortet, nur die Listen nicht: einmal still nachgesehen und nachgeladen, dann ist Ruhe', tries.lists === 2 && tries.checks === 1, JSON.stringify(tries));
+  await ctx.run(`void (window.setTimeout = window.__realTimeout)`);
 
   await retry();
   check('"Erneut versuchen" vergeblich: Hinweis "Server antwortet nicht"', await toastWith('Server antwortet nicht'), JSON.stringify(await toasts()));

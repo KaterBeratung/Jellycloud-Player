@@ -2,6 +2,7 @@ import { h, icon, replaceKeepingFocus } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { api } from '../api.js';
 import { state, activeServer } from '../state.js';
+import { serverState } from '../connection.js';
 import { toast, toastError, confirmDialog, isOverlayOpen, openModal, openMenu, pageStatus, runBusy } from '../ui.js';
 import { ticksToSec } from '../utils.js';
 import { pageError } from '../trouble.js';
@@ -76,6 +77,9 @@ function adminSection(active) {
   const show = (node) => {
     if (!destroyed) replaceKeepingFocus(panel, node);
   };
+  const loading = note(t('action.loading'));
+  /** Der Fehler zeigt sich nur, solange der Bereich noch nichts zeigt: beim Nachladen bleibt, was dasteht. */
+  const fail = (e, retry) => panel.contains(loading) && show(failure(e, retry));
   let seq = 0;
   /** Eine neue Abfrage des Bereichs; die Antwort sagt, ob ihr Ergebnis noch zaehlt (die Seite steht noch, keine neuere Abfrage laeuft). */
   const newest = () => {
@@ -93,15 +97,16 @@ function adminSection(active) {
   };
 
   // ---------- Server ----------
-  async function serverPanel() {
-    panel.replaceChildren(note(t('action.loading')));
+  async function serverPanel(first = true) {
+    const current = newest();
+    if (first) panel.replaceChildren(loading);
     let info;
     try {
       info = await api.getSystemInfo();
     } catch (e) {
-      return show(failure(e, serverPanel));
+      return current() && fail(e, () => serverPanel());
     }
-    if (destroyed) return;
+    if (!current()) return;
     const yes = (v) => (v ? t('admin.yes') : t('admin.no'));
     const startScan = async () => {
       if (await guard(t('admin.scan'), () => api.refreshLibrary().then(() => true))) toast(t('admin.scanStarted'));
@@ -141,12 +146,12 @@ function adminSection(active) {
   // ---------- Aufgaben ----------
   async function tasksPanel(first = true) {
     const current = newest();
-    if (first) panel.replaceChildren(note(t('action.loading')));
+    if (first) panel.replaceChildren(loading);
     let tasks;
     try {
       tasks = await ask(api.getScheduledTasks());
     } catch (e) {
-      return first && current() ? show(failure(e, () => tasksPanel())) : undefined;
+      return current() && fail(e, () => tasksPanel());
     }
     if (!current()) return;
     if (!tasks.length) return show(pageStatus({ symbol: 'list', title: t('admin.tasks.empty'), inline: true }));
@@ -195,13 +200,13 @@ function adminSection(active) {
   // ---------- Aktivitaet: Sitzungen und Protokoll ----------
   async function sessionsPanel(first = true) {
     const current = newest();
-    if (first) panel.replaceChildren(note(t('action.loading')));
+    if (first) panel.replaceChildren(loading);
     let sessions;
     let log;
     try {
       [sessions, log] = await ask(Promise.all([api.getSessions(), api.getActivity(60)]));
     } catch (e) {
-      return first && current() ? show(failure(e, () => sessionsPanel())) : undefined;
+      return current() && fail(e, () => sessionsPanel());
     }
     if (!current()) return;
     const sessionRows = sessions.length
@@ -237,12 +242,12 @@ function adminSection(active) {
   // ---------- Benutzer ----------
   async function usersPanel(first = true) {
     const current = newest();
-    if (first) panel.replaceChildren(note(t('action.loading')));
+    if (first) panel.replaceChildren(loading);
     let users;
     try {
       users = await api.getUsers();
     } catch (e) {
-      return first && current() ? show(failure(e, () => usersPanel())) : undefined;
+      return current() && fail(e, () => usersPanel());
     }
     if (!current()) return;
     const norm = (id) => String(id ?? '').replace(/-/g, '').toLowerCase();
@@ -368,22 +373,25 @@ function adminSection(active) {
   }
 
   // ---------- Aufbau ----------
+  const load = { server: serverPanel, tasks: tasksPanel, sessions: sessionsPanel, users: usersPanel }[active];
+  /** Den Stand des Servers still nachladen, wenn gerade nichts dagegen spricht: ein offenes Menue haengt an dem, was dasteht, an einem Fehler keines. */
+  const refresh = () => {
+    if (acting || document.hidden || document.documentElement.classList.contains('playing') || (isOverlayOpen() && !panel.querySelector('.page-status'))) return;
+    load(false);
+  };
   if (!state.isAdmin) {
     panel.append(failure({ status: 403 }));
   } else {
-    ({ server: serverPanel, tasks: tasksPanel, sessions: sessionsPanel, users: usersPanel })[active]();
-    // Aufgaben und Aktivitaet aktualisieren sich von selbst (Fortschritt, wer gerade schaut), solange die Seite offen und im Blick ist
-    if (active === 'tasks' || active === 'sessions') {
-      timer = setInterval(() => {
-        if (acting || asking || document.hidden || document.documentElement.classList.contains('playing') || isOverlayOpen()) return;
-        (active === 'tasks' ? tasksPanel : sessionsPanel)(false);
-      }, POLL_MS);
-    }
+    load();
+    // Aufgaben und Aktivitaet aktualisieren sich von selbst (Fortschritt, wer gerade schaut), solange die Seite offen und im Blick ist. Antwortet der Server
+    // nicht, sieht der Takt der App nach ihm (connection.js)
+    if (active === 'tasks' || active === 'sessions') timer = setInterval(() => asking || serverState() === 'unreachable' || refresh(), POLL_MS);
   }
 
   return {
     id: active,
     panel,
+    refreshContent: () => state.isAdmin && refresh(),
     destroy() {
       destroyed = true;
       clearInterval(timer);

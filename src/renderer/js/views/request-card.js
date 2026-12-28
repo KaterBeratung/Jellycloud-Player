@@ -2,7 +2,7 @@ import { h, icon } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { attachTilt, lazyImage, toast } from '../ui.js';
 import { liveViews } from '../router.js';
-import { tmdbImage } from '../api.js';
+import { seerrApi, tmdbImage } from '../api.js';
 import { posterTags } from '../tags.js';
 import { openSeerrTitle } from '../seerr-open.js';
 import { seerrUser } from '../connection.js';
@@ -80,8 +80,8 @@ async function requestTitle(r) {
   let seasons = null;
   try {
     if (r.mediaType === 'tv') {
-      const quotaRun = window.jc.seerrQuota().catch(() => null);
-      const d = await window.jc.seerrDetails({ mediaType: 'tv', mediaId: r.id });
+      const quotaRun = seerrApi.seerrQuota().catch(() => null);
+      const d = await seerrApi.seerrDetails({ mediaType: 'tv', mediaId: r.id });
       show(d.status);
       const quota = (await quotaSoon(quotaRun))?.tv;
       if (location.hash !== where) return; // inzwischen auf einer anderen Seite: dort fragt niemand nach Staffeln
@@ -93,14 +93,14 @@ async function requestTitle(r) {
         if (!seasons) return;
       }
     }
-    const res = await window.jc.seerrRequest({ mediaType: r.mediaType, mediaId: r.id, ...(seasons ? { seasons } : {}) });
+    const res = await seerrApi.seerrRequest({ mediaType: r.mediaType, mediaId: r.id, ...(seasons ? { seasons } : {}) });
     show(res.mediaStatus ?? SeerrState.SEERR_MEDIA.PENDING);
     toast(t('seerr.requested', { title: r.title }));
     document.dispatchEvent(new CustomEvent('seerr-changed'));
   } catch (e) {
     if (e.code === 'SEERR_STALE') return; // noch nichts angefragt, und die Staffeln gehoerten zur vorigen Sitzung (Profilwechsel, neu angemeldet)
     // Seerr hat nichts angelegt: die Staffeln hat eben jemand anderes angefragt, oder es kennt sie nicht. Der Stand sagt es
-    const now = e.code === 'SEERR_NO_SEASONS' ? await window.jc.seerrDetails({ mediaType: 'tv', mediaId: r.id }).catch(() => null) : null;
+    const now = e.code === 'SEERR_NO_SEASONS' ? await seerrApi.seerrDetails({ mediaType: 'tv', mediaId: r.id }).catch(() => null) : null;
     const taken = !!now && Requests.arrived({ seasons, seasonList: now.seasonList, before: r.status, status: now.status });
     if (now) show(now.status);
     if (e.status === 409 || taken) {

@@ -1,7 +1,7 @@
 import { arrange, h } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { state } from '../state.js';
-import { api, imgUrl, tmdbImage } from '../api.js';
+import { api, imgUrl, seerrApi, tmdbImage } from '../api.js';
 import { askCards, initialsOf, lazyImage, moreButton, pageStatus, row, showsCards, skeletonRow, succeedRow } from '../ui.js';
 import { playItem } from '../actions.js';
 import { seerrState } from '../connection.js';
@@ -188,7 +188,7 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
   /** Ergaenzt die Seite aus Seerr: die Filmografie, und Biografie, Daten und Bild nur, wo sie fehlen. Ohne Seerr oder ohne Nummer der Person geschieht nichts. */
   async function loadSeerrExtras(stale) {
     if (!state.seerr || !personTmdb) return;
-    const [credits, sp] = await Promise.all([window.jc.seerrFilmography(personTmdb).catch(() => null), Person.hasGaps(profile) ? window.jc.seerrPerson(personTmdb).catch(() => null) : null]);
+    const [credits, sp] = await Promise.all([seerrApi.seerrFilmography(personTmdb).catch(() => null), Person.hasGaps(profile) ? seerrApi.seerrPerson(personTmdb).catch(() => null) : null]);
     if (stale()) return;
     if (credits) filmography = credits;
     if (sp && profile) profile = Person.fillGaps(profile, Person.fromSeerr(sp, tmdbImage('w500', sp.profilePath)));
@@ -202,7 +202,7 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
       loaded = true;
       return paint();
     }
-    const [sp, credits] = await Promise.all([window.jc.seerrPerson(route.seerr).catch((error) => ({ error })), window.jc.seerrFilmography(route.seerr).catch(() => null)]);
+    const [sp, credits] = await Promise.all([seerrApi.seerrPerson(route.seerr).catch((error) => ({ error })), seerrApi.seerrFilmography(route.seerr).catch(() => null)]);
     if (stale() || sp?.error?.code === 'SEERR_STALE') return; // Profil gewechselt: die Seite baut ohnehin neu
     if (sp?.error) await seerrExpired(sp.error); // ist die Anmeldung abgelaufen, weiss es die Seite dann (paintRows)
     if (stale()) return;
@@ -231,18 +231,23 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
   async function refreshStatuses() {
     if (!filmography || !personTmdb) return;
     const gen = generation;
-    const fresh = await window.jc.seerrFilmography(personTmdb).catch(() => null);
+    const fresh = await seerrApi.seerrFilmography(personTmdb).catch(() => null);
     if (destroyed || gen !== generation || !fresh) return;
     filmography = fresh;
     paint();
   }
 
-  // Seerr erst jetzt bestaetigt (Pruefung beim Start, erneute Anmeldung): was dazu fehlte, nachholen
+  // Seerr erst jetzt bestaetigt (Pruefung beim Start, erneute Anmeldung, nach einem Ausfall): was dazu fehlte, nachholen
+  let lastState = seerrState();
   const onConnection = () => {
-    if (destroyed || !loaded) return;
-    if (seerrState() !== 'connected') return void (route.seerr && loadError && paintRows()); // der Hinweis haengt am Stand
-    if (route.seerr && loadError) load();
-    else if (route.library && !filmography && personTmdb) {
+    const now = seerrState();
+    if (destroyed || now === lastState) return;
+    lastState = now;
+    if (!loaded) return;
+    if (now !== 'connected') return void (route.seerr && loadError && paintRows()); // der Hinweis haengt am Stand
+    if (filmography && !loadError) return;
+    if (route.seerr) load();
+    else if (!filmography && personTmdb) {
       const gen = generation;
       loadSeerrExtras(() => destroyed || gen !== generation);
     }

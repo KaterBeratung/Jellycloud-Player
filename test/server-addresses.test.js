@@ -99,8 +99,7 @@ test('Der Hinweis wartet auf die Startanimation und einen anderen Hinweis; im Pl
   assert.equal(A.noticeStep({ otherNotice: true, playing: true }), 'drop');
 });
 
-test('Fristen wie die Apple-App: Pruefung 8 s, Versuch nach Ausfall 8 s, stiller Weg zurueck 4 s', () => {
-  assert.equal(A.CHECK_MS, 8000);
-  assert.equal(A.TRY_FAILED_MS, 8000);
-  assert.equal(A.TRY_RETURN_MS, 4000);
+test('Eine Frist fuer jede Pruefung einer Adresse: 5 s; eine spaete Antwort der ersten zaehlt bis 30 s', () => {
+  assert.equal(A.CHECK_MS, 5000);
+  assert.equal(A.LATE_MS, 30000);
 });

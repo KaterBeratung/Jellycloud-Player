@@ -201,8 +201,9 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
         try {
             coroutineScope {
                 val d = async { seerr.details(mediaType, tmdbId) }
-                val rec = async { runCatching { seerr.related(mediaType, tmdbId, "recommendations") }.getOrDefault(emptyList()) }
-                val sim = async { runCatching { seerr.related(mediaType, tmdbId, "similar") }.getOrDefault(emptyList()) }
+                // Kommen sie beim Nachladen nicht, bleiben die bisherigen stehen
+                val rec = async { try { seerr.related(mediaType, tmdbId, "recommendations") } catch (_: SeerrError) { recommendations } }
+                val sim = async { try { seerr.related(mediaType, tmdbId, "similar") } catch (_: SeerrError) { similar } }
                 val quick = async { client?.let { match(model, it, LibraryMatch.quick(tmdbId), movie) } }
                 val found = d.await()
                 var hit = quick.await()
@@ -238,14 +239,17 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
         if (quotaOf == who) quota = left
     }
 
-    /** Ein Weg des Abgleichs; ein Fehler des Servers zaehlt als "nicht gefunden", eine abgelaufene Anmeldung meldet sich ab. */
+    /**
+     * Ein Weg des Abgleichs; ein Fehler des Servers zaehlt als "nicht gefunden", eine abgelaufene Anmeldung meldet sich ab. Antwortet der Server nicht, bleibt
+     * es bei dem, was schon gefunden ist.
+     */
     private suspend fun match(model: AppModel, client: JellyfinClient, steps: List<LibraryMatch.Step>, movie: Boolean): BaseItem? {
         if (steps.isEmpty()) return null
         return try {
             client.libraryItem(steps, movie, tmdbId)?.first
         } catch (e: JellyfinError) {
             if (e.isUnauthorized) model.sessionExpired(client)
-            null
+            libraryItem.takeIf { ConnectionTrouble.isConnectionError(e) }
         }
     }
 
@@ -307,12 +311,14 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
     val user by model.seerr.user.collectAsState()
     val connection by model.seerr.connection.collectAsState()
     val tick by model.seerr.requestsTick.collectAsState()
+    val refresh by model.refresh.collectAsState()
     val store = retained("seerrTitle") { SeerrTitleStore(page.mediaType, page.tmdbId) }
     val list = retained("seerrTitleList") { LazyListState() }
     val scope = rememberCoroutineScope()
     val opening = remember { SeerrOpening(scope) }
     var choosing by rememberSaveable { mutableStateOf(false) }
-    val reload = loadInStack("title", listOf(seerrClient?.baseUrl, tick)) { store.load(model) }
+    // Auch wenn die App nachlaedt: antwortete nur die Mediathek nicht, fehlte "Zum Film" bis 1.2.138, bis man die Seite neu oeffnete
+    val reload = loadInStack("title", listOf(seerrClient?.baseUrl, tick, refresh)) { store.load(model) }
     val who = seerrAccount()
     remember(store, who) { who.also(store::forAccount) }
     loadInStack("quota", who?.let { listOf(seerrClient?.baseUrl, it, tick) }) { store.loadQuota(model) }

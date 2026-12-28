@@ -162,8 +162,8 @@ class RequestsStore {
     }
 
     /**
-     * Erste Seite (neu); beim Neuladen so viel wie schon geladen war, damit nichts springt. Ergebnis: warum es nicht ging, sonst null. Stehen schon Anfragen
-     * da, bleiben sie, und die Seite zeigt keinen Fehler (wie die Mediathek).
+     * Erste Seite (neu); beim Neuladen so viel wie schon geladen war, damit nichts springt. Ergebnis: warum es nicht ging, sonst null. Eine geladene Liste
+     * bleibt, auch eine leere, und die Seite zeigt keinen Fehler (wie die Mediathek).
      */
     suspend fun reload(model: AppModel): String? {
         val seerr = model.seerr.client.value ?: return null
@@ -195,7 +195,7 @@ class RequestsStore {
             model.seerr.refused(seerr, e)
             if (mine != generation) return null
             val reason = ConnectionTrouble.pageError(e, "Anfragen")
-            if (requests.isEmpty()) error = reason else outdated = true
+            if (hasLoaded) outdated = true else error = reason
             hasLoaded = true
             return reason
         } finally {
@@ -334,16 +334,17 @@ fun RequestsPage() {
     }
 
     val tv = layout.isTV
-    val issues = connection.status == SeerrHub.Status.CONNECTED && SeerrRequests.Issues.shows(perms)
     val both = SeerrState.canViewAllRequests(perms)
     // Recht entzogen: "Verwalten" schliesst (wie Apple und Windows). Sonst bliebe die Ansicht gewaehlt, ohne dass sie sich noch abwaehlen liesse
     LaunchedEffect(user?.id, both) { if (user != null && !both) store.all = false }
-    val ready = model.account.value?.seerr != null && connection.status != SeerrHub.Status.UNAUTHORIZED &&
-        connection.status != SeerrHub.Status.UNREACHABLE && user != null
+    val failed = store.error != null && store.requests.isEmpty()
+    // Antwortet Seerr nicht, sagt es die Seite nur, wenn nichts dasteht: eine geladene Liste, auch eine leere, bleibt waehrend eines Aussetzers stehen
+    val out = connection.status == SeerrHub.Status.UNREACHABLE && (!store.hasLoaded || failed)
+    val ready = model.account.value?.seerr != null && connection.status != SeerrHub.Status.UNAUTHORIZED && !out && user != null
+    val issues = ready && SeerrRequests.Issues.shows(perms)
     val shown = store.shown()
     val tabTitle = stringResource(R.string.tab_requests)
     val capsuleSpace = standingCapsuleSpace()
-    val failed = store.error != null && store.requests.isEmpty()
     val nothing = shown.isEmpty() && !store.paging.hasMore
     // `top`: Platz der Kopfzeile auf dem Fernseher (sie liegt dort ueber dem Raster, `TvGridPage`), sonst 0
     val content: @Composable ColumnScope.(Dp) -> Unit = { top ->
@@ -352,8 +353,8 @@ fun RequestsPage() {
             model.account.value?.seerr == null -> PageStatus(PageState.Action(stringResource(R.string.seerr_not_connected), JcIcons.Tray,
                 stringResource(R.string.requests_connect_note), stringResource(R.string.seerr_connect)) { nav.push(Page.SeerrSettings) }, status)
             connection.status == SeerrHub.Status.UNAUTHORIZED -> SeerrExpired(status)
-            connection.status == SeerrHub.Status.UNREACHABLE -> {
-                // Seerr antwortet nicht: derselbe Satz wie jede Seite ohne Verbindung (Apple 121.5, Entscheidung 2)
+            out -> {
+                // Derselbe Satz wie jede Seite ohne Verbindung (Apple 121.5, Entscheidung 2)
                 val trouble = remember(connection) { ConnectionTrouble.current } // fragt das System nach dem Netz: einmal je Stand, nicht je Bild
                 PageStatus(PageState.Failed(trouble.title, trouble.message) { model.seerr.check(); model.seerr.retryFailure }, status)
             }

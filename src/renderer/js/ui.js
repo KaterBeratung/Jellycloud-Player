@@ -4,7 +4,7 @@ import { blurhashUrl } from './blurhash.js';
 import { itemsById, posterOf, landscapeOf, logoOf, itemHref } from './api.js';
 import { explainRefusal } from './connection.js';
 import { fmtDuration, ticksToSec } from './utils.js';
-import { markSharedElement, onOpenOrReturn } from './router.js';
+import { liveViews, markSharedElement, onOpenOrReturn } from './router.js';
 import { itemTags, linkTag, posterTags } from './tags.js';
 import { attachItemMenu } from './actions.js';
 import { lookOf, notDone, retryNotice } from './trouble.js';
@@ -32,13 +32,29 @@ export function lazyImage(img, { alt = '', cls = '', fit = 'cover', eager = fals
   const el = h('img', { alt, decoding: 'async', draggable: 'false' });
   if (!eager) el.loading = 'lazy';
   el.style.objectFit = fit;
-  el.addEventListener('load', () => el.classList.add('loaded'), { once: true });
-  el.addEventListener('error', () => { box.classList.add('failed'); showFallback(); }, { once: true });
+  // Beides kann noch einmal kommen (retryImages)
+  el.addEventListener('load', () => {
+    el.classList.add('loaded');
+    if (!box.classList.contains('failed')) return;
+    box.classList.remove('failed');
+    box.querySelector('.fallback-title')?.remove();
+  });
+  el.addEventListener('error', () => { box.classList.add('failed'); showFallback(); });
   el.src = img.url;
   // Schon geholt (die Karte stand eben noch da, der Titel auf einer anderen Seite): das Bild steht gleich da, statt noch einmal einzublenden
   if (el.complete && el.naturalWidth) el.classList.add('loaded');
   box.append(el);
   return box;
+}
+
+/** Der Server ist wieder da: was solange nicht zu laden war, versucht es auf allen offenen Seiten noch einmal. Gute Bilder bleiben unberuehrt. */
+export function retryImages() {
+  for (const { el } of liveViews()) {
+    for (const img of el.querySelectorAll('.imgbox.failed > img')) {
+      img.loading = 'eager'; // es ist bis dahin nicht zu sehen (app.css): verzoegert lud es nie
+      img.src = img.getAttribute('src');
+    }
+  }
 }
 
 /**
@@ -411,7 +427,7 @@ export function succeedRow(old, next) {
 
 // ---------- Zustaende einer Seite ----------
 
-/** Mit zweiter Adresse sieht die App bei jedem "Erneut versuchen" auch nach, welche antwortet (app.js): das Versprechen dieser Pruefung, sonst undefined. */
+/** Bei jedem "Erneut versuchen" sieht die App auch nach der Verbindung (app.js): das Versprechen dieser Pruefung, ohne Rahmen (Start der App) undefined. */
 function announceRetry() {
   const detail = {};
   document.dispatchEvent(new CustomEvent('retry-requested', { detail }));
@@ -461,15 +477,11 @@ export function pageStatus({ kind = 'empty', symbol, title, text = '', retry = n
       const scope = status.closest('#view > *') ?? document;
       const before = failedSeq;
       const checked = announceRetry();
-      let result;
-      try {
-        result = await retry();
-      } catch {
-        result = undefined; // der Versuch warf: wie ohne Antwort (der Hinweis steht noch da bzw. ein neuer)
-      }
-      // Erst das Ergebnis der Pruefung: antwortet der Server unter der anderen Adresse, laden die Seiten von selbst neu, und der Grund gilt nicht mehr. Bis
-      // 1.2.128 hiess es dann trotzdem erst "Server antwortet nicht"
-      if (retryFailure(result, failedStatus(status, scope, before)) != null) await checked;
+      const attempt = () => (async () => retry())().catch(() => undefined); // warf der Versuch, ist es wie ohne Antwort (der Hinweis steht noch da bzw. ein neuer)
+      let result = await attempt();
+      // Erst das Ergebnis der Pruefung: antwortet der Server jetzt, vielleicht unter der anderen Adresse, gilt der Grund nicht mehr, sondern ein zweiter Versuch.
+      // Bis 1.2.128 hiess es dann trotzdem erst "Server antwortet nicht"
+      if (retryFailure(result, failedStatus(status, scope, before)) != null && (await checked)?.returned) result = await attempt();
       button.disabled = false;
       const shown = failedStatus(status, scope, before);
       const failure = retryFailure(result, shown);
@@ -715,12 +727,14 @@ export function row(title, items, { variant = 'poster', href = null, onPlay, sub
  * Sie warten verborgen im Baum: "Gesehen" und eine Anfrage suchen dort die Karten, deren Stand wechselt (refreshCards, liveCards).
  *   ask(load)    holt sie (load: Versprechen der Reihen); was dasteht, wird nicht noch einmal geholt, was leer blieb oder scheiterte, beim naechsten Aufbau.
  *                Aenderte sich solange der Stand eines Eintrags, kann die Antwort noch den alten nennen: die Karten holen ihn nach
+ *   again()      was zuletzt scheiterte, noch einmal (der Server ist wieder da)
  *   show()       nach dem Einsetzen in die Seite: was schon da ist
  *   visit(spot)  die Seite ist wieder da: was wartete. spot, der Abschnitt, von dem aus der Nutzer ging, bleibt an seiner Stelle im Bild
  */
 export function lateRow() {
   const el = h('div', { class: 'detail-related' });
   let asked = false;
+  let failed = null; // was zuletzt scheiterte (load)
   let waiting = null;
   const place = () => {
     for (const r of waiting) r.hidden = false;
@@ -733,26 +747,32 @@ export function lateRow() {
     return view.scrollTop > 8 && el.getBoundingClientRect().top < view.getBoundingClientRect().bottom;
   };
   const show = () => waiting && el.isConnected && !wouldMove() && place();
+  const ask = (load) => {
+    if (asked) return;
+    asked = true;
+    failed = null;
+    const before = refreshes;
+    load().then(
+      (rows) => {
+        asked = rows.length > 0;
+        if (!asked) return;
+        for (const r of rows) r.hidden = true;
+        el.replaceChildren(...rows);
+        if (refreshes !== before) refreshCards([el]);
+        waiting = rows;
+        show();
+      },
+      () => {
+        asked = false;
+        failed = load;
+      }
+    );
+  };
   return {
     el,
     show,
-    ask(load) {
-      if (asked) return;
-      asked = true;
-      const before = refreshes;
-      load().then(
-        (rows) => {
-          asked = rows.length > 0;
-          if (!asked) return;
-          for (const r of rows) r.hidden = true;
-          el.replaceChildren(...rows);
-          if (refreshes !== before) refreshCards([el]);
-          waiting = rows;
-          show();
-        },
-        () => (asked = false)
-      );
-    },
+    ask,
+    again: () => failed && ask(failed),
     visit(spot) {
       if (!waiting) return;
       const view = pageScroller();

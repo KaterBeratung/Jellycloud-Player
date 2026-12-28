@@ -2,18 +2,22 @@ package dev.jellycloud.player.design
 
 import android.graphics.Bitmap
 import android.os.Build
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
@@ -39,24 +43,35 @@ fun LogoTitle(
     alignment: Alignment = Alignment.CenterStart,
     text: @Composable () -> Unit,
 ) {
+    if (logoUrl == null) return text()
+    val attempt = rememberImageAttempt(logoUrl)
     var failed by remember(logoUrl) { mutableStateOf(false) }
-    if (logoUrl == null || failed) {
-        text()
-        return
-    }
     val context = LocalContext.current
     val reduced = LocalMotionReduced.current
     val request = remember(logoUrl, reduced) {
         ImageRequest.Builder(context).data(logoUrl).transformations(LogoTrim).crossfade(if (reduced) 0 else 320).build()
     }
-    AsyncImage(
-        request,
-        contentDescription = title,
-        modifier = Modifier.size(width, height).semantics { heading() },
-        alignment = alignment,
-        contentScale = ContentScale.Fit,
-        onState = { if (it is AsyncImagePainter.State.Error) failed = true },
-    )
+    Box {
+        if (failed) text()
+        key(attempt.number) {
+            AsyncImage(
+                request,
+                contentDescription = title.takeUnless { failed },
+                // Neben dem Namen laedt es ungesehen in seiner vollen Groesse, ohne Platz zu nehmen
+                modifier = if (failed) Modifier.layout { image, _ ->
+                    image.measure(Constraints.fixed(width.roundToPx(), height.roundToPx()))
+                    layout(0, 0) { }
+                } else Modifier.size(width, height).semantics { heading() },
+                alignment = alignment,
+                contentScale = ContentScale.Fit,
+                onState = {
+                    attempt.report(it)
+                    // Fragt es noch einmal, bleibt der Name stehen, bis das Logo da ist
+                    if (it is AsyncImagePainter.State.Error) failed = true else if (it is AsyncImagePainter.State.Success) failed = false
+                },
+            )
+        }
+    }
 }
 
 /**

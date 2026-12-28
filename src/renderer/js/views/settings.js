@@ -1,5 +1,6 @@
 import { h, icon, replaceKeepingFocus } from '../dom.js';
 import { t, tn, getLocale } from '../i18n.js';
+import { seerrApi } from '../api.js';
 import { state, updateSettings, activeServer, refreshAudioOut } from '../state.js';
 import { applyAppearance, THEMES, SWATCHES, DEFAULT_ACCENT, isHexColor } from '../theme.js';
 import { backLink, confirmDialog, openLoadingMenu, runBusy, segmented, slider, toast, toggle } from '../ui.js';
@@ -376,7 +377,7 @@ function settingsSection(section, query) {
         const missing = load && st.available && !st.result;
         show(st, st.loading || missing);
         if (!missing) return;
-        await window.jc.topTen({ window: w }).catch(() => {});
+        await seerrApi.topTen({ window: w }).catch(() => {});
         st = await window.jc.topTenStatus({ window: w });
         if (mine === asked) show(st, st.loading);
       } catch {

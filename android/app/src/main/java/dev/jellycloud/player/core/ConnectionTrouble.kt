@@ -121,7 +121,7 @@ enum class ConnectionTrouble {
          * Falsch fuer jede andere Antwort des Servers (auch 500, 404) und fuer die abgelaufene Anmeldung. Eine Weiterleitung zaehlt mit: die App folgt
          * angemeldet keiner (das Token geht nur an den eigenen Server). Entweder stellt sich die Anmeldeseite eines WLANs davor (Apple folgt ihr und
          * erkennt die Seite, `ConnectionCheck.NotJellyfin`), oder der Server ist umgezogen, etwa auf https: dann fuehrt die Pruefung der Adresse das
-         * Profil dorthin (`AppModel.refused`, `SeerrHub.refused`), und die Seiten laden neu.
+         * Profil dorthin (`AppModel.troubled`, `SeerrHub.troubled`), und die Seiten laden neu.
          */
         fun isConnectionError(e: Throwable): Boolean = when (e) {
             is JellyfinError -> e.isNetworkProblem || isGatewayStatus(e.status) || e.isRedirect

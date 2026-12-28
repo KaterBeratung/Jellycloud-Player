@@ -36,6 +36,7 @@ import dev.jellycloud.player.app.QuickActionInbox
 import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.core.Notifications
 import dev.jellycloud.player.core.QuickActions
+import dev.jellycloud.player.design.LocalContentRefresh
 import dev.jellycloud.player.design.LocalPageHeight
 import dev.jellycloud.player.design.LocalRetryCapsule
 import dev.jellycloud.player.design.LocalRetryConnection
@@ -133,8 +134,7 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
             bottom.showRetry(ConnectionTrouble.retryNotice(failure))
         }
     }
-    val twoAddresses = account?.alternateUrl != null
-    val retryConnection: (suspend () -> Boolean)? = remember(model, twoAddresses) { if (twoAddresses) model::retryConnection else null }
+    val retryConnection: suspend (suspend () -> String?) -> String? = remember(model) { model::retry }
     val stillThere: (RetryPlace) -> Boolean = remember(nav) { { place -> place.page == null || nav.top.key == place.page } }
     // Die stehende Kapsel ueber der Reiterleiste meldet ihre Hoehe, Listen halten danach Platz (Apple 145.19)
     val standing = remember { StandingCapsules() }
@@ -143,7 +143,7 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
         LocalNavigator provides nav, LocalChromeInsets provides insets, LocalTvBar provides if (tv) bar else null,
         LocalRetryFeedback provides retryLine, LocalRetryCapsule provides retryCapsule, LocalRetryStillThere provides stillThere,
         LocalRetryConnection provides retryConnection,
-        LocalStandingCapsules provides standing,
+        LocalStandingCapsules provides standing, LocalContentRefresh provides model.refresh,
     ) {
         // Die Seiten fuellen die ganze Flaeche; ihre Hoehe brauchen Banner und Bildkoepfe, und die Flaechen hinter Leisten fuer die Reichweite des Scheins
         BoxWithConstraints(Modifier.fillMaxSize().then(if (retryLine != null) Modifier.onPreviewKeyEvent { e ->

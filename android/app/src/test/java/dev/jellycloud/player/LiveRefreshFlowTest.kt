@@ -57,6 +57,8 @@ class LiveRefreshFlowTest {
     private fun model() = androidx.lifecycle.ViewModelProvider(screen.activity)[AppModel::class.java]
     private fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
     private fun refreshes() = model().refresh.value
+    /** Wartet bei stehender Uhr auf das, was gerade unterwegs ist: sonst liefe der Pruefung der Verbindung beim naechsten Sprung der Uhr die Frist ab. */
+    private fun arrive() = repeat(15) { screen.waitForIdle(); Thread.sleep(20) }
     /** Laesst die Uhr laufen, bis die Bedingung gilt (Meldungen kommen auf einem Faden von OkHttp an und gehen ueber den Hauptfaden). */
     private fun waitFor(ms: Long = 10_000, cond: () -> Boolean) = screen.waitUntil(ms) { idle(100); cond() }
 
@@ -78,6 +80,7 @@ class LiveRefreshFlowTest {
             idle(ms)
             screen.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
             waitFor { sockets() == 1 }
+            arrive()
             idle(2_000)
         }
         waitFor { loads() > 0 }
@@ -135,6 +138,7 @@ class LiveRefreshFlowTest {
         assertEquals(r0 + 2, refreshes())
         screen.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         waitFor { sockets() == 1 }
+        arrive()
         idle(5_000)
         assertEquals("nachgeholt", r0 + 3, refreshes())
         idle(70_000)
@@ -147,8 +151,31 @@ class LiveRefreshFlowTest {
         idle(30_000)
         screen.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         waitFor { sockets() == 1 }
+        arrive()
         idle(70_000)
         assertEquals("nach langer Pause auch nur einmal", r0 + 4, refreshes())
+    }
+
+    /**
+     * Nach einem Ausfall steht die Verbindung, sobald der Server wieder antwortet, und die Seiten laden einmal. Bis 1.2.138 wartete sie noch ihre eigene Pause ab,
+     * die mit jedem Fehlschlag bis auf eine Minute waechst, und was der Server derweil meldete, ging verloren.
+     */
+    @Test fun nachEinemAusfallGleichWiederVerbunden() {
+        signIn()
+        val host = mock.removePrefix("http://")
+        val r0 = refreshes()
+        debug("/__debug/down?host=$host")
+        waitFor { sockets() == 0 }
+        screen.runOnUiThread { model().refreshAll() }
+        arrive()
+        repeat(80) { idle(1_000); Thread.sleep(20) } // lange genug, dass ihre Pause gewachsen ist
+        assertEquals(0 to r0 + 1, sockets() to refreshes())
+        debug("/__debug/down?host=$host&on=0")
+        repeat(10) { idle(1_000); arrive() } // bis zum naechsten Takt; von da an steht die Uhr
+        screen.waitUntil(10_000) { idle(0); sockets() == 1 }
+        idle(5_000)
+        assertEquals("einmal nachgeladen", r0 + 2, refreshes())
+        assertEquals(1, sent("empty"))
     }
 
     /**
@@ -166,6 +193,7 @@ class LiveRefreshFlowTest {
         fun close() {
             screen.runOnUiThread { PlaybackHost.finished(0, 0, false, null, null) }
             assertFalse(PlaybackHost.isActive)
+            arrive()
         }
         try {
             // Zwei Meldungen nacheinander und zwei Viertelstunden

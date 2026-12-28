@@ -5,6 +5,8 @@ import { navigate } from './router.js';
 import { runSeerrCheck, seerrState } from './connection.js';
 import { connectionMessage } from './trouble.js';
 
+const Trouble = window.JCConnectionTrouble;
+
 /**
  * Was eine Seite zeigt, die ohne Seerr nichts zu zeigen hat (Anfragen, gemeldete Probleme, Entdecken): nicht eingerichtet, nicht erreichbar, Anmeldung
  * abgelaufen oder noch in der Pruefung. null, sobald Seerr verbunden ist. page: Name der Seite im Protokoll; symbol, text: ohne eingerichtetes Seerr;
@@ -13,7 +15,7 @@ import { connectionMessage } from './trouble.js';
 export function seerrStatus(page, { symbol = 'tray', text = t('req.noSeerrText'), inline = false } = {}) {
   // Seerr antwortet nicht oder die Pruefung scheiterte: derselbe Satz wie jede Seite ohne Verbindung (Apple 121.5, Entscheidung 2 vom 8.12.2026)
   const trouble = () => connectionMessage(state.connection?.seerr?.detail ?? '', page);
-  const silent = (s) => s === 'unreachable' || s === 'failed';
+  const silent = Trouble.seerrIsOut;
   const s = seerrState();
   if (s === 'connected') return null;
   if (s === 'none') return pageStatus({ kind: 'action', symbol, inline, title: t('req.noSeerrTitle'), text, action: { label: t('req.connect'), href: '#/settings/seerr' } });
@@ -24,14 +26,13 @@ export function seerrStatus(page, { symbol = 'tray', text = t('req.noSeerrText')
 }
 
 /**
- * Eine Abfrage bei Seerr scheiterte: still nachsehen, wie es um die Verbindung steht. true, wenn die Anmeldung abgelaufen ist; dann sagt es die Seite schon
- * (Ereignis "connection-state"), und der Fehler selbst entfaellt. Fuehrt die Adresse zu einem anderen Rechner, kann es ebenso sein. Jeder andere Fehler gilt
- * sofort, nachgesehen wird daneben.
+ * Eine Abfrage bei Seerr scheiterte. true, wenn die Anmeldung abgelaufen ist; dann sagt es die Seite schon (Ereignis "connection-state"), und der Fehler selbst
+ * entfaellt. Fuehrt die Adresse zu einem anderen Rechner, kann es ebenso sein. Jeder andere Fehler gilt sofort: nach der Verbindung sieht die App daneben
+ * (connection.js askSeerr).
  */
 export async function seerrExpired(e) {
-  const check = runSeerrCheck({ quiet: true });
-  if (e.code !== 'SEERR_AUTH' && !window.JCConnectionTrouble.isRedirect(e.status)) return false;
-  await check;
+  if (e.code !== 'SEERR_AUTH' && !Trouble.isRedirect(e.status)) return false;
+  await runSeerrCheck({ quiet: true, attach: true });
   return seerrState() === 'unauthorized';
 }
 

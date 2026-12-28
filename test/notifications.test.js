@@ -300,6 +300,19 @@ test('Ohne ausdrücklichen Wunsch liegen zwischen zwei Abgleichen mindestens 30 
   assert.ok(seerr.calls.length > second, 'ausdrücklich gewünscht: sofort');
 });
 
+test('Scheitert ein Abgleich, weil Seerr nicht antwortet, holt ihn der nächste gleich nach (kein Mindestabstand)', async () => {
+  const time = Date.parse('2026-11-19T12:00:00Z');
+  const { center, seerr } = setup({ clock: () => time });
+  seerr.set(1, 1, 2);
+  await center.sync({ seerr, user, force: true });
+  seerr.set(1, 5, 5);
+  const away = { ...seerr, requestPage: () => Promise.reject(new Error('TIMEOUT')) };
+  await center.sync({ seerr: away, user, force: true });
+  assert.deepEqual(ids(center), [], 'gescheitert: nichts geändert');
+  await center.sync({ seerr, user });
+  assert.deepEqual(ids(center), ['seerr-1-available'], 'Seerr ist wieder da: sofort');
+});
+
 test('Lädt der Reiter Anfragen seine Liste neu, gleicht er damit nur nach dem Mindestabstand ab; nach einer eigenen Aktion sofort, die eigene Liste wird mitverwendet', async () => {
   const { center, seerr } = setup();
   seerr.set(1, 1, 2);

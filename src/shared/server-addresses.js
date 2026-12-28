@@ -12,11 +12,10 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  /** Frist der Verbindungspruefung mit zweiter Adresse (statt 30 s): antwortet die benutzte nicht, kommt gleich die andere an die Reihe. */
-  const CHECK_MS = 8000;
-  /** Frist fuer den Versuch an der anderen Adresse: nach einem Ausfall 8 s, der stille Weg zurueck zur ersten 4 s. */
-  const TRY_FAILED_MS = 8000;
-  const TRY_RETURN_MS = 4000;
+  /** So lange wartet eine Pruefung auf eine Adresse, alle ihre Fragen zusammen; danach heisst es "keine Antwort", und die andere Adresse kommt an die Reihe. */
+  const CHECK_MS = 5000;
+  /** So lange nach der Frage zaehlt eine spaete Antwort der ersten Adresse noch: ein Server, der erst aufwacht, bliebe sonst aus. */
+  const LATE_MS = 30 * 1000;
 
   const key = (url) => String(url ?? '').trim().toLowerCase().replace(/\/+$/, '');
 
@@ -130,5 +129,5 @@
     return splash || otherNotice ? 'wait' : 'show';
   }
 
-  return { CHECK_MS, TRY_FAILED_MS, TRY_RETURN_MS, same, sameId, digest, belongs, redirected, sameHost, start, other, bare, shown, notice, breakable, noticeStep };
+  return { CHECK_MS, LATE_MS, same, sameId, digest, belongs, redirected, sameHost, start, other, bare, shown, notice, breakable, noticeStep };
 });

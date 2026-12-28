@@ -14,11 +14,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * - Leitet eine gemerkte Adresse um (http auf https, umgezogen), tritt die neue an ihre Stelle (`replaced`), nie eine mit http an die mit https.
  */
 object ServerAddresses {
-    /** Frist der Verbindungspruefung mit zweiter Adresse (statt 25/30 s): antwortet die benutzte nicht, kommt gleich die andere an die Reihe. */
-    const val CHECK_MS = 8_000L
-    /** Frist fuer den Versuch an der anderen Adresse: nach einem Ausfall 8 s, der stille Weg zurueck zur ersten 4 s. */
-    const val TRY_FAILED_MS = 8_000L
-    const val TRY_RETURN_MS = 4_000L
+    /** Frist jeder Pruefung einer bekannten Adresse, alle Fragen an sie zusammen: danach gilt sie als stumm, und die andere kommt an die Reihe. */
+    const val CHECK_MS = 5_000L
+    /** Antwortet ein Dienst unter keiner Adresse, fragt die App so lange nach dem Ende der vorigen Pruefung wieder nach (`AppModel`). */
+    const val RETRY_MS = 10_000L
+    /** So lange nach der Frage zaehlt eine spaete Antwort der ersten Adresse noch (`LateAnswer`). */
+    const val LATE_MS = 30_000L
 
     /** Mit welcher Adresse eine Verbindung beginnt: der zuletzt erreichbaren, wenn sie noch die zweite ist, sonst der ersten. */
     fun start(primary: String, alternate: String?, last: String?): String =

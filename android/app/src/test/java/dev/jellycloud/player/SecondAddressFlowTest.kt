@@ -30,9 +30,9 @@ import dev.jellycloud.player.core.HomeRowSetup
 import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.LibraryFilterMemory
-import dev.jellycloud.player.core.Notifications
 import dev.jellycloud.player.core.SeerrAccount
 import dev.jellycloud.player.core.SeerrError
+import dev.jellycloud.player.core.ServerAddresses
 import dev.jellycloud.player.core.StoredAccount
 import dev.jellycloud.player.playback.PlayerActivity
 import dev.jellycloud.player.ui.shell.ADDRESS_NOTICE_MS
@@ -421,18 +421,36 @@ class SecondAddressFlowTest {
     }
 
     /**
-     * Zu Hause losgegangen, die Seite sagt "Server antwortet nicht": "Erneut versuchen" sucht auch die externe Adresse. Bis 1.2.128 fragte es immer nur die
-     * eine, die niemand mehr erreicht, bis zum naechsten Wechsel des Netzes oder zur Rueckkehr in die App.
+     * Zu Hause losgegangen: die erste Seite, die die interne Adresse nicht mehr erreicht, bringt die App zur externen, ohne dass jemand tippt. Bis 1.2.138
+     * blieb sie beim Fehler stehen, bis man "Erneut versuchen" waehlte, in die App zurueckkehrte oder das Netz wechselte.
+     */
+    @Test fun eineSeiteFindetDieAndereAdresse() {
+        val account = signIn()
+        onMain { model().setAlternateAddress(account, alt) }
+        val film = film()
+        debug("/__debug/down?host=$host")
+        open(Page.Detail(film.id, film.name))
+        screen.waitUntil(20_000) { used() == alt }
+        waitText("Weiterschauen")
+        assertFalse(has("Erneut versuchen"))
+    }
+
+    /**
+     * Antwortete auch die externe nicht, sagt die Seite "Server antwortet nicht": "Erneut versuchen" sucht beide Adressen, ohne den Takt abzuwarten. Bis
+     * 1.2.128 fragte es immer nur die eine, die niemand mehr erreicht.
      */
     private fun retryFindsTheOtherAddress() {
         val account = signIn()
         onMain { model().setAlternateAddress(account, alt) }
         val film = film()
         debug("/__debug/down?host=$host")
+        debug("/__debug/down?host=${alt.removePrefix("http://")}")
         open(Page.Detail(film.id, film.name))
         val again = hasText("Erneut versuchen") and hasClickAction()
         screen.waitUntil(20_000) { screen.onAllNodes(again).fetchSemanticsNodes().isNotEmpty() }
-        assertEquals("von selbst wechselt nichts", mock, used())
+        settled()
+        debug("/__debug/down?host=${alt.removePrefix("http://")}&on=0")
+        assertEquals("beide schwiegen", mock, used())
         screen.onNode(again).performClick()
         screen.waitUntil(20_000) { used() == alt }
         waitText("Weiterschauen")
@@ -497,12 +515,7 @@ class SecondAddressFlowTest {
         dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 seen(request)
-                if (request.getHeader("Upgrade") != null) return MockResponse().setResponseCode(404)
-                val body = request.body.takeUnless { request.method == "GET" }?.readByteString()?.toRequestBody(request.getHeader("Content-Type")?.toMediaTypeOrNull())
-                val headers = request.headers.newBuilder().removeAll("Host").build()
-                return http.newCall(Request.Builder().url(alt + request.path).headers(headers).method(request.method!!, body).build()).execute().use {
-                    MockResponse().setResponseCode(it.code).setHeaders(it.headers.newBuilder().removeAll("Transfer-Encoding").build()).setBody(Buffer().write(it.body!!.bytes()))
-                }
+                return request.forward(alt, http)
             }
         }
         start()
@@ -558,22 +571,20 @@ class SecondAddressFlowTest {
         redirect(mock, next)
         screen.runOnUiThread { model().checkAddress() }
         screen.waitUntil(20_000) { used() == next }
+        // Seerr steht hinter derselben Umleitung und geht mit, sobald eine Anfrage daran scheitert; derselbe Rechner unter einem anderen Anschluss, dorthin darf
+        // auch seine Sitzung
+        screen.waitUntil(20_000) { model().savedAccounts.value.single().seerr?.url == next }
         val now = model().account.value!!
-        assertEquals("dasselbe Profil unter der neuen Adresse", listOf(before.copy(url = next, alias = "Wohnzimmer", seerr = seerr)), model().savedAccounts.value)
+        assertEquals("dasselbe Profil unter der neuen Adresse", listOf(before.copy(url = next, alias = "Wohnzimmer", seerr = seerr.copy(url = next))),
+            model().savedAccounts.value)
         assertEquals("die Seiten bleiben stehen", epoch, model().accountEpoch.value)
         val prefs = onMain { model().settings.current() }
         assertEquals(mapOf(now.id to HomeRowSetup(hidden = listOf("latest"))), prefs.homeRowsByProfile)
         assertEquals(mapOf(now.id to LibraryFilterMemory(remember = true)), prefs.libraryFiltersByProfile)
-        assertEquals("Mitteilungen", listOf(now.id, seerr.url), model().notifications.run { listOf(profile, seerrUrl) })
+        assertEquals("Mitteilungen", listOf(now.id, next), model().notifications.run { listOf(profile, seerrUrl) })
         assertEquals("ihre Oberflaeche", now.id to true, model().notifications.state.value.run { profile to offered })
         assertEquals("Seerr gehoert zum selben Profil", now.id, model().seerr.profileId)
-
-        // Seerr steht hinter derselben Umleitung; derselbe Rechner unter einem anderen Anschluss, dorthin darf auch seine Sitzung
-        checkSeerr(model(), quiet = true)
-        screen.waitUntil(5_000) { model().account.value?.seerr?.url == next }
-        assertEquals(seerr.copy(url = next), model().account.value?.seerr)
         assertEquals(listOf(next, next), model().seerr.client.value.let { listOf(it?.origin, it?.baseUrl) })
-        assertEquals(next to true, model().notifications.run { seerrUrl to state.value.offered })
         assertEquals("Seerr blieb die ganze Zeit verbunden", listOf(SeerrHub.Status.CONNECTED), states.distinct())
         watching.cancel()
         assertEquals("dasselbe Konto", owner.copy(profile = now.id, address = next), model().seerr.owner)
@@ -828,6 +839,21 @@ class SecondAddressFlowTest {
         restarted { next -> idling { next.accounts.accounts.value.accounts.first { it.id == account.id }.serverId == account.serverId } }
     }
 
+    /** Ein Start fragt nur einmal nach dem Benutzer des Profils: dieselbe Antwort sagt, ob der Server da ist und ob das Konto ihn verwalten darf. */
+    @Test fun derStartFragtEinmal() {
+        debug("/__debug/admin?on=1")
+        try {
+            signIn()
+            settled()
+            debug("/__debug/reset") // das Protokoll beginnt neu
+            restarted { next ->
+                idling { next.serverAdmin.value }
+                settled()
+            }
+            assertEquals(1, asked("/Users/Me"))
+        } finally { debug("/__debug/admin?on=0") }
+    }
+
     /**
      * Unterwegs antwortet nur die externe Adresse, und die Anmeldung gilt nicht mehr, bei Seerr wie beim Server: die App geht trotzdem dorthin und bittet dort
      * um eine neue. Bis 1.2.127 blieb sie an der internen, die niemand mehr erreicht, und jede Seite scheiterte.
@@ -1075,7 +1101,7 @@ class SecondAddressFlowTest {
         } }
     }
 
-    /** Fuehren beide Adressen von Seerr woandershin, bleibt die App bei der benutzten; antwortet die wieder, findet sie es nach einer Minute selbst. */
+    /** Fuehren beide Adressen von Seerr woandershin, bleibt die App bei der benutzten; antwortet die wieder, findet sie es im naechsten Takt selbst. */
     @Test fun beideAdressenVonSeerrFuehrenWoandershin() {
         signIn()
         onMain { model().seerr.connect(mock, "demo", "demo") }
@@ -1087,8 +1113,7 @@ class SecondAddressFlowTest {
                 assertEquals(SeerrHub.Connection(SeerrHub.Status.UNAUTHORIZED, movedTo = away.elsewhere) to mock, model().seerr.run { connection.value to client.value?.baseUrl })
             }
             debug("/__debug/redirect?clear=1")
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(Notifications.INTERVAL_MS + 1_000))
-            screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
+            nextCheck()
             assertEquals(mock, model().seerr.client.value?.baseUrl)
         } }
     }
@@ -1105,8 +1130,7 @@ class SecondAddressFlowTest {
             fun shown() = screen.onAllNodes(hasText("Mock Matrix Resurrection")).fetchSemanticsNodes().size
             assertEquals(0, shown())
             debug("/__debug/redirect?clear=1")
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(Notifications.INTERVAL_MS + 1_000))
-            screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
+            nextCheck()
             screen.waitUntil(20_000) { shown() > 0 }
         }
     }
@@ -1125,8 +1149,8 @@ class SecondAddressFlowTest {
     }
 
     /**
-     * Antwortete Seerr nicht, findet die App es von selbst wieder: mit dem naechsten Netz (bis 1.2.128 nur mit zweiter Adresse) und sonst nach einer Minute
-     * (bis 1.2.128 erst nach einer Rueckkehr in die App).
+     * Antwortete Seerr nicht, findet die App es von selbst wieder: mit dem naechsten Netz (bis 1.2.128 nur mit zweiter Adresse) und sonst nach zehn Sekunden
+     * (bis 1.2.128 erst nach einer Rueckkehr in die App, bis 1.2.138 nach einer Minute).
      */
     @Test fun seerrMeldetSichVonSelbstWieder() {
         signIn()
@@ -1144,7 +1168,13 @@ class SecondAddressFlowTest {
         screen.runOnUiThread { shadowOf(cm).networkCallbacks.forEach { it.onLost(network) } }
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         outage()
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(Notifications.INTERVAL_MS + 1_000))
+        nextCheck()
+    }
+
+    /** Zehn Sekunden nach dem Ende der letzten Pruefung fragt die App wieder nach Seerr, und es antwortet. */
+    private fun nextCheck() {
+        settled()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ServerAddresses.RETRY_MS))
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
     }
 

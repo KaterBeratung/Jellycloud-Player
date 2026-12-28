@@ -711,7 +711,10 @@
       const manages = SeerrState.canViewAllRequests(user.permissions);
       const page = (o) => seerr.requestPage({ ...o, take: TAKE }).then((r) => (Array.isArray(r && r.requests) ? r.requests : []));
       // Die eigenen (aus dem Reiter Anfragen mitgegeben, sonst abgerufen) und, mit dem Recht dazu, alle
-      const [mineList, allList] = await Promise.all([Array.isArray(own) ? own : page({ userId: user.id }), manages ? page({}) : []]);
+      const [mineList, allList] = await Promise.all([Array.isArray(own) ? own : page({ userId: user.id }), manages ? page({}) : []]).catch((e) => {
+        lastRun = 0; // Seerr antwortete nicht: der naechste Anlass (es ist wieder da) wartet nicht auf den Mindestabstand
+        throw e;
+      });
       if (mine !== generation || !store) return [];
       const byId = new Map();
       for (const r of [...mineList, ...allList]) if (r && Number.isInteger(r.id)) byId.set(r.id, r);

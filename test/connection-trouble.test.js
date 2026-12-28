@@ -18,7 +18,7 @@ const TEXTS = {
 const t = (k) => TEXTS[k] ?? k;
 
 test('Verbindungsfehler: kein Netz, Frist, Zwischenrechner ohne Server, Anmeldeseite eines Netzes; jede andere Antwort nicht', () => {
-  for (const code of ['OFFLINE', 'TIMEOUT', 'NOT_JELLYFIN', 'OTHER_SERVER']) assert.equal(Trouble.isConnectionError({ code, status: 0 }), true, code);
+  for (const code of ['OFFLINE', 'TIMEOUT', 'NOT_JELLYFIN', 'OTHER_SERVER', 'MOVED']) assert.equal(Trouble.isConnectionError({ code, status: 0 }), true, code);
   for (const status of [502, 503, 504, 520, 521, 522, 524, 530]) assert.equal(Trouble.isConnectionError({ status }), true, String(status));
   // Zu einem anderen Rechner folgt angemeldet keine Anfrage (src/main/net-fetch.js): umgezogen, oder die Anmeldeseite eines Netzes
   for (const status of [301, 302, 303, 307, 308]) assert.deepEqual([Trouble.isConnectionError({ status }), Trouble.isRedirect(status)], [true, true], String(status));
@@ -36,6 +36,25 @@ test('Lage: kein Netz, keine Antwort oder ein anderer Server; der Satz einer Sei
   for (const k of Object.keys(Trouble.LOOK)) assert.equal(Trouble.fromMessage(TEXTS[`trouble.${k}.text`], t), k);
   assert.equal(Trouble.fromMessage('HTTP 500', t), null);
   assert.equal(Trouble.fromMessage('', t), null);
+});
+
+test('Takt: er fragt nur, wer nicht antwortet, und ruht verdeckt, abgemeldet, unter dem Player und neben einer laufenden Pruefung', () => {
+  const now = (o) => Trouble.pulseAsks({ visible: true, loggedIn: true, playing: false, checking: false, jellyfin: 'connected', seerr: 'connected', ...o });
+  assert.equal(Trouble.PULSE_MS, 10 * 1000);
+  assert.deepEqual(now({}), [], 'alles antwortet');
+  assert.deepEqual(now({ seerr: 'none' }), [], 'ohne Seerr');
+  assert.deepEqual(now({ seerr: 'unreachable' }), ['seerr']);
+  assert.deepEqual(now({ seerr: 'failed' }), ['seerr'], 'Seerr mit HTTP 500 gilt als Ausfall');
+  assert.deepEqual(now({ jellyfin: 'unreachable' }), ['jellyfin']);
+  assert.deepEqual(now({ jellyfin: 'unreachable', seerr: 'unreachable' }), ['jellyfin', 'seerr']);
+  // Jellyfin antwortete mit einem Fehler, eine Anmeldung ist abgelaufen, oder es steht noch nichts fest: kein Ausfall
+  for (const jellyfin of ['failed', 'unauthorized', 'checking', 'none']) assert.deepEqual(now({ jellyfin }), [], jellyfin);
+  for (const seerr of ['unauthorized', 'checking']) assert.deepEqual(now({ seerr }), [], seerr);
+  const out = { jellyfin: 'unreachable', seerr: 'unreachable' };
+  assert.deepEqual(now({ ...out, visible: false }), [], 'verdeckt');
+  assert.deepEqual(now({ ...out, loggedIn: false }), [], 'abgemeldet');
+  assert.deepEqual(now({ ...out, playing: true }), [], 'Wiedergabe');
+  assert.deepEqual(now({ ...out, checking: true }), [], 'eine Pruefung laeuft');
 });
 
 test('Rueckmeldung nach vergeblichem Versuch: Lage kurz, sonst der erste Satz, lang oder mehrzeilig „Unerwarteter Fehler“', () => {

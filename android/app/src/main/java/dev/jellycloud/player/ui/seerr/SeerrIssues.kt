@@ -95,6 +95,7 @@ import dev.jellycloud.player.design.cardFocusList
 import dev.jellycloud.player.design.fadesUnderHeader
 import dev.jellycloud.player.design.rowFocusSlot
 import dev.jellycloud.player.ui.shell.BottomBarSpace
+import dev.jellycloud.player.ui.shell.CollectInStack
 import dev.jellycloud.player.ui.shell.LocalEntry
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.Page
@@ -103,6 +104,7 @@ import dev.jellycloud.player.ui.shell.loadInStack
 import dev.jellycloud.player.ui.shell.retained
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -350,6 +352,9 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
     val who = seerrAccount()
     remember(store, who) { who.also(store::forOwner) }
     val reload = loadInStack("issue", who?.let { listOf(it, page.id, seerr) }) { store.load(model) }
+    // Antwortet Seerr wieder, laedt die Seite von selbst, wenn nichts dasteht; haengt ihre Anfrage noch, beginnt sie neu. Nicht ueber den Schluessel: der
+    // Zaehler geht nach jeder eigenen Aktion weiter, und eine Meldung, die dasteht, luede jedes Mal noch einmal
+    CollectInStack("issueReturn", reload, remember(model) { model.seerr.requestsTick.drop(1) }) { if (store.issue == null) reload() }
     DisposableEffect(store) {
         store.shown = true
         onDispose { store.shown = false }

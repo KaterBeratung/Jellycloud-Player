@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, seerrApi } from './api.js';
 import { state } from './state.js';
 import { navigate } from './router.js';
 
@@ -64,7 +64,7 @@ export async function openSeerrTitle({ mediaType, tmdbId, known = null, checkLib
     // Nennt Seerr den Titel vorhanden, fand die Nummer aber nichts (Serien fuehrt Jellyfin oft nur mit TVDB-Nummer): die uebrigen Wege wie "Zur Serie" der
     // Seerr-Seite (Apple 116.7, `thoroughLibraryItem`). Bis 1.2.69 ging dann die Seite bei Seerr auf, auch ueber die Mitteilung "verfügbar"
     if (!hit && (!known || SeerrState.isPresent(known.status))) {
-      const details = await window.jc.seerrDetails({ mediaType, mediaId: id }).catch(() => null);
+      const details = await seerrApi.seerrDetails({ mediaType, mediaId: id }).catch(() => null);
       if (stale()) return;
       if (details && SeerrState.isPresent(details.status)) {
         hit = await findInLibrary(Match.remaining({ tmdbId: id, title: details.title, year: details.year }, details.library ?? {}), { movie, tmdbId: id, stale });

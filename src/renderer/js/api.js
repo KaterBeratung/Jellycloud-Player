@@ -1,9 +1,11 @@
-import { askServer, connectionInUse, explainRefusal } from './connection.js';
+import { askSeerr, askServer, connectionInUse, explainRefusal } from './connection.js';
+
+const keyOf = (method, args) => `${String(method)} ${JSON.stringify(args)}`;
 
 /**
  * Duenne Schicht ueber window.jc: alle Jellyfin-Aufrufe laufen im Hauptprozess (Token verlaesst ihn nie). Lehnt Jellyfin ab (401), sieht sie nach, was es heisst,
  * bevor der Fehler die Seite erreicht: ist die Anmeldung abgelaufen, steht dann schon die Anmeldeseite, und keine Seite meldet es selbst. Einen Umzug des
- * Servers macht der Aufruf mit (askServer).
+ * Servers macht der Aufruf mit, und einen Ausfall bemerkt er (askServer).
  */
 export const api = new Proxy(
   {},
@@ -18,7 +20,18 @@ export const api = new Proxy(
           } catch (e) {
             throw await explainRefusal(e, via);
           }
-        })
+        }, keyOf(method, args))
+  }
+);
+
+/** Dasselbe fuer Seerr und die Top 10 (window.jc.seerrDiscover, topTen …): jeder Aufruf bemerkt einen Ausfall, auch wenn die Seite den Fehler verschluckt. */
+export const seerrApi = new Proxy(
+  {},
+  {
+    get:
+      (_t, method) =>
+      (...args) =>
+        askSeerr(() => window.jc[method](...args), keyOf(method, args))
   }
 );
 

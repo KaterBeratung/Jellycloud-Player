@@ -8,7 +8,8 @@ import { openMenu } from '../ui.js';
  * Seite mit einer Leiste ihrer Bereiche (Einstellungen, Verwaltung). Wechselt der Bereich, stehen Titel und Leiste still, samt Fokus und der Stelle, an die sie
  * gerollt ist, wie in den Systemeinstellungen von macOS: nur der Bereich daneben tritt auf. Bis 1.2.127 trat jedes Mal die ganze Seite auf, der Fokus war weg.
  * @param {{ cls?: string, title: string, sections: { id: string, symbol: string, label: string, href: string }[],
- *   open: (params: object) => { id: string, panel: HTMLElement, destroy: () => void } }} page open baut den Bereich, den die Adresse nennt
+ *   open: (params: object) => { id: string, panel: HTMLElement, destroy: () => void, refreshContent?: () => void } }} page open baut den Bereich, den die
+ *   Adresse nennt; refreshContent wie in router.js
  * @param {object} params aus der Adresse (router.js)
  */
 export function sectionPage({ cls = '', title, sections, open }, params) {
@@ -29,7 +30,12 @@ export function sectionPage({ cls = '', title, sections, open }, params) {
     queueMicrotask(() => links.get(shown.id).scrollIntoView({ block: 'nearest', container: 'nearest' }));
   };
   showSection(params);
-  return { el: h('div', { class: `page settings ${cls}`.trim(), 'data-glow': 'settings' }, h('h1', { class: 'page-title' }, title), layout), showSection, destroy: () => shown.destroy() };
+  return {
+    el: h('div', { class: `page settings ${cls}`.trim(), 'data-glow': 'settings' }, h('h1', { class: 'page-title' }, title), layout),
+    showSection,
+    refreshContent: () => shown.refreshContent?.(),
+    destroy: () => shown.destroy()
+  };
 }
 
 let named = 0;

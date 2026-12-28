@@ -6,11 +6,11 @@
 // Beide Seiten holen den Stand bei jeder Rueckkehr neu (antwortete Seerr zuletzt nicht, sehen sie erst nach); was schon dasteht, bleibt stehen, bis er da ist.
 import { arrange, h, icon } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
-import { tmdbImage } from '../api.js';
+import { seerrApi, tmdbImage } from '../api.js';
 import { backLink, confirmDialog, lazyImage, openMenu, pageStatus, segmented, showPageStatus, toast } from '../ui.js';
 import { mediaTag } from '../tags.js';
 import { redirect } from '../router.js';
-import { revisitSeerr, seerrState, seerrUser } from '../connection.js';
+import { revisitSeerr, seerrAway, seerrState, seerrUser } from '../connection.js';
 import { knownMedia, loadMedia } from '../seerr-media.js';
 import { openSeerrTitle } from '../seerr-open.js';
 import { sayExpired, seerrExpired, seerrStatus } from '../seerr-status.js';
@@ -87,9 +87,10 @@ export function issuesView() {
   }
 
   async function load() {
+    shownFor = access();
+    if (rows?.size && seerrAway()) return; // sie bleiben stehen und laden mit seiner Rueckkehr nach
     const gen = ++generation;
     const stale = () => gen !== generation || destroyed;
-    shownFor = access();
     const off = seerrStatus('Gemeldete Probleme') ?? (Issues.shows(perms()) ? null : pageStatus({ symbol: 'warning', title: t('issues.noRight') }));
     seg.hidden = !!off;
     if (off) return clear(off);
@@ -98,7 +99,7 @@ export function issuesView() {
       list.replaceChildren(...Array.from({ length: 4 }, placeholder));
     }
     try {
-      const r = await window.jc.seerrIssues({ open });
+      const r = await seerrApi.seerrIssues({ open });
       if (stale()) return;
       const before = rows;
       rows = new Map(
@@ -225,7 +226,7 @@ export function issueView({ id }) {
     }
     const gone = () => clear(pageStatus({ symbol: 'warning', title: t('issues.gone') }));
     try {
-      const next = await window.jc.seerrIssueGet(Number(id));
+      const next = await seerrApi.seerrIssueGet(Number(id));
       if (stale()) return;
       if (!next) return gone();
       issue = next;
@@ -263,7 +264,7 @@ export function issueView({ id }) {
     const text = field.value;
     const message = Issues.comment(text);
     if (!message || !issue) return;
-    if (!(await run(() => window.jc.seerrIssueComment({ id: issue.id, message })))) return;
+    if (!(await run(() => seerrApi.seerrIssueComment({ id: issue.id, message })))) return;
     // Nur das Gesendete geht: was waehrenddessen dazugeschrieben wurde, bleibt
     if (field.value.startsWith(text)) field.value = field.value.slice(text.length).trimStart();
     onInput();
@@ -279,9 +280,9 @@ export function issueView({ id }) {
       align: 'right',
       columns: false,
       onPick: async (e) => {
-        if (e.id === 'state') return run(() => window.jc.seerrIssueResolve({ id: number, resolved: open }));
+        if (e.id === 'state') return run(() => seerrApi.seerrIssueResolve({ id: number, resolved: open }));
         if (!(await confirmDialog({ title: t('issues.deleteTitle'), text: t('issues.deleteText'), confirmLabel: t('issues.deleteConfirm'), danger: true }))) return;
-        if (!(await run(() => window.jc.seerrIssueDelete(number), { reload: false }))) return;
+        if (!(await run(() => seerrApi.seerrIssueDelete(number), { reload: false }))) return;
         toast(t('issues.deleted'));
         if (!destroyed && el.isConnected) redirect('/issues'); // die Seite der geloeschten Meldung steht nicht mehr im Verlauf
       }

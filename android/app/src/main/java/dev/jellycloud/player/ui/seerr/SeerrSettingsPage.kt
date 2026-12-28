@@ -34,9 +34,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.app.SeerrHub
@@ -62,12 +59,11 @@ import dev.jellycloud.player.ui.settings.SettingsScaffold
 import dev.jellycloud.player.ui.settings.aside
 import dev.jellycloud.player.ui.shell.retained
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // Seerr in den Einstellungen (Vorlage: SeerrSection.swift der Apple-App): verbunden der Stand mit Hinweis, Adresse, Konto, "Erneut prüfen" und
-// "Trennen"; sonst die Adresse, "Ohne Passwort verbinden" (Quick Connect ueber Seerr) und darunter Konto und Passwort. Die Seite prueft beim Oeffnen
-// und, solange sie offen ist, alle 20 s still. Das Passwort bleibt nach dem Versuch nicht im Feld stehen.
+// "Trennen"; sonst die Adresse, "Ohne Passwort verbinden" (Quick Connect ueber Seerr) und darunter Konto und Passwort. Die Seite prueft beim
+// Oeffnen. Das Passwort bleibt nach dem Versuch nicht im Feld stehen.
 
 @Composable
 fun SeerrSettingsPage() {
@@ -97,19 +93,10 @@ fun SeerrSettingsPage() {
     val addressFailed = stringResource(R.string.seerr_alternate_failed)
     val connectFailed = stringResource(R.string.connection_failed)
 
-    // Der Stand der Verbindung bleibt frisch, solange die Seite zu sehen ist; im Hintergrund fragte sie bis 1.2.127 alle 20 s weiter
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, saved?.url, saved?.cookie?.isNotEmpty()) {
-        if (saved == null || saved.cookie.isEmpty()) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            // Sichtbar geprueft wird nur, was nicht erreichbar war. Sonst bleibt der Stand stehen: nach dem Drehen verschwaende die Anmeldung samt
-            // Eingabe, solange die Pruefung laeuft
-            model.seerr.check(quiet = connection.status != SeerrHub.Status.UNREACHABLE)
-            while (true) {
-                delay(20_000)
-                model.seerr.check(quiet = true)
-            }
-        }
+    // Beim Oeffnen einmal nachsehen; danach haelt die App den Stand frisch, wie ueberall (`AppModel.init`). Sichtbar geprueft wird nur, was nicht erreichbar
+    // war. Sonst bleibt der Stand stehen: nach dem Drehen verschwaende die Anmeldung samt Eingabe, solange die Pruefung laeuft
+    LaunchedEffect(saved?.url, saved?.cookie?.isNotEmpty()) {
+        if (saved?.cookie?.isNotEmpty() == true) model.seerr.check(quiet = connection.status != SeerrHub.Status.UNREACHABLE)
     }
 
     /** Setzt, aendert oder entfernt (leer) die zweite Adresse; scheitert es, bleibt die Eingabe im Feld und die Meldung darunter. */

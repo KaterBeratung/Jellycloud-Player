@@ -26,6 +26,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
 import org.junit.Assert.assertTrue
 import org.robolectric.Shadows.shadowOf
 
@@ -73,6 +80,15 @@ internal fun <T> onMain(work: suspend () -> T): T {
     }
     assertTrue("Die Arbeit auf dem Hauptfaden kommt zum Ende", task.isCompleted)
     return runBlocking { task.await() }
+}
+
+/** Reicht eine Anfrage an den Testserver `to` weiter, wie ein Rechner davor (`http` folgt keinen Umleitungen); einen Steuerkanal nimmt er nicht an. */
+internal fun RecordedRequest.forward(to: String, http: OkHttpClient): MockResponse {
+    if (getHeader("Upgrade") != null) return MockResponse().setResponseCode(404)
+    val sent = body.takeUnless { method == "GET" }?.readByteString()?.toRequestBody(getHeader("Content-Type")?.toMediaTypeOrNull())
+    return http.newCall(Request.Builder().url(to + path).headers(headers.newBuilder().removeAll("Host").build()).method(method!!, sent).build()).execute().use {
+        MockResponse().setResponseCode(it.code).setHeaders(it.headers.newBuilder().removeAll("Transfer-Encoding").build()).setBody(Buffer().write(it.body!!.bytes()))
+    }
 }
 
 /** Prueft die Verbindung zu Seerr wie die App. */

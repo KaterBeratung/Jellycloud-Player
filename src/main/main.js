@@ -161,6 +161,16 @@ function syncLive() {
   if (client) live.open(client);
   else live.close();
 }
+/** Die Verbindung, die zuletzt nicht antwortete. Antwortet sie wieder (Verbindungspruefung, spaete Antwort), verbindet sich die Live-Aktualisierung gleich neu. */
+let lostClient = null;
+function serverHeard(r) {
+  if (r?.jellyfin?.state === 'unreachable') lostClient = backend.client;
+  else if (r?.jellyfin?.state === 'connected') {
+    live.serverAnswers({ back: lostClient === backend.client });
+    lostClient = null;
+  }
+  return r;
+}
 
 const notifier = new SystemNotifier({
   create: (options) => new Notification(options),
@@ -227,20 +237,18 @@ function resolveImageTarget(url) {
   return null;
 }
 
-/** Holt ein Bild (mit den Zugangsdaten des Kontos, TMDB-Bilder ohne) und legt es im Bildspeicher ab. */
-async function fetchImage(target, tmdb) {
-  const { client } = backend; // zu ihm gehoert target, auch wenn der Server inzwischen umzieht oder ein anderes Profil gilt
-  if (!tmdb && !client) return { status: 401 };
-  const load = (cache) => serverFetch(target, { cache, headers: { Authorization: client.authHeader() } });
-  let res = tmdb ? await net.fetch(target) : await load('default');
+/** Holt ein Bild (mit den Zugangsdaten dieser Verbindung; client null: ein Bild von TMDB, ohne) und legt es im Bildspeicher ab. */
+async function fetchImage(target, client, signal) {
+  const load = (cache) => serverFetch(target, { cache, signal, headers: { Authorization: client.authHeader() } });
+  let res = client ? await load('default') : await net.fetch(target);
   // Eine 301 merkt sich Chromium fuer immer: leitete der Server nur fuer eine Weile um, blieb das Bild sonst auch danach weg
-  if (!tmdb && isRedirect(res.status)) res = await load('reload');
+  if (client && isRedirect(res.status)) res = await load('reload');
   if (!res.ok) return { status: res.status };
   let buf = Buffer.from(await res.arrayBuffer());
   let type = res.headers.get('content-type') ?? 'image/jpeg';
   // Logos ohne ihren durchsichtigen Rand (src/main/alpha-bounds.js): einmal hier, danach liegt das zugeschnittene im Bildspeicher. Nur PNG und WebP haben
   // Transparenz; was sich nicht lesen laesst, bleibt wie geliefert
-  if (!tmdb && /\/Images\/Logo\b/.test(target) && /png|webp/i.test(type)) {
+  if (client && /\/Images\/Logo\b/.test(target) && /png|webp/i.test(type)) {
     try {
       const cut = trimLogo(buf, nativeImage);
       if (cut) {
@@ -261,7 +269,8 @@ function cachedImage(target, tmdb) {
   if (hit) return Promise.resolve(hit);
   let run = imageFetches.get(target);
   if (!run) {
-    run = fetchImage(target, tmdb).finally(() => imageFetches.delete(target));
+    const { client } = backend; // zu ihm gehoert target, auch wenn der Server inzwischen umzieht oder ein anderes Profil gilt
+    run = (tmdb ? fetchImage(target, null) : client.whileUsed((signal) => fetchImage(target, client, signal))).finally(() => imageFetches.delete(target));
     imageFetches.set(target, run);
   }
   return run;
@@ -297,7 +306,11 @@ function registerImageProtocol() {
     }
     if (!target) return new Response(null, { status: 400 });
     try {
-      const r = await cachedImage(target, tmdb);
+      // Wechselt die App die Adresse, waehrend das Bild noch an der bisherigen haengt, kommt es von der neuen
+      const r = await cachedImage(target, tmdb).catch((e) => {
+        if (e.code !== 'MOVED') throw e;
+        return cachedImage(resolveImageTarget(new URL(request.url)), false);
+      });
       return r.buf ? imageReply(r) : new Response(null, { status: r.status });
     } catch {
       return new Response(null, { status: 502 });
@@ -475,8 +488,8 @@ function registerIpc() {
   ipcMain.handle('profile:update', wrap((p) => backend.updateProfile(p)));
   ipcMain.handle('profile:alternate', wrap((p) => backend.profileAlternate(p)));
   ipcMain.handle('profile:remove', wrap((id) => backend.removeProfile(id)));
-  ipcMain.handle('conn:check', wrap((o) => backend.checkConnection({ seerr: o?.seerr !== false })));
-  ipcMain.handle('conn:settle', wrap((service) => backend.settleConnection(service)));
+  ipcMain.handle('conn:check', wrap(async (o) => serverHeard(await backend.checkConnection({ seerr: o?.seerr !== false, attach: o?.attach === true }))));
+  ipcMain.handle('conn:settle', wrap(async (service, late) => serverHeard(await backend.settleConnection(service, late === true))));
   ipcMain.handle('qc:available', wrap((id) => backend.quickConnectAvailable(id)));
   ipcMain.handle('qc:authorize', wrap((p) => backend.quickConnectAuthorize(p)));
   ipcMain.handle('jf:call', wrap((method, args) => {
@@ -503,7 +516,7 @@ function registerIpc() {
   ipcMain.handle('seerr:setWatchlist', wrap((p) => backend.seerrSetWatchlist(p)));
   ipcMain.handle('seerr:disconnect', wrap(() => backend.seerrDisconnect()));
   ipcMain.handle('seerr:alternate', wrap((p) => backend.seerrSetAlternate(p)));
-  ipcMain.handle('seerr:check', wrap(() => backend.seerrCheck()));
+  ipcMain.handle('seerr:check', wrap((o) => backend.seerrCheck({ attach: o?.attach === true })));
   ipcMain.handle('seerr:search', wrap((query, page) => backend.seerrSearch(query, page)));
   ipcMain.handle('seerr:trending', wrap(() => backend.seerrTrending()));
   ipcMain.handle('seerr:details', wrap((req) => backend.seerrDetails(req)));

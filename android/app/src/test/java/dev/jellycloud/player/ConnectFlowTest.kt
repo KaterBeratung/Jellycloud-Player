@@ -277,12 +277,15 @@ class ConnectFlowTest {
         waitText("Die Sitzung ist abgelaufen")
         val second = hasText("Alex · Ferienhaus") and hasClickAction()
         screen.onNode(second).performScrollTo()
-        // Bei angehaltener Uhr: nach drei Bildern (48 von 250 ms) hat die Startseite den Server gefragt, die Anmeldeseite blendet noch aus
+        // Bei angehaltener Uhr: nach drei Bildern (48 von 250 ms) blendet die Anmeldeseite noch aus, und erst dann antwortet der Server
+        val host = mock.removePrefix("http://")
+        debug("/__debug/silent?host=$host&s=hold")
         screen.mainClock.autoAdvance = false
         screen.onNode(second).performClick()
         screen.waitUntil(10_000) { screen.waitForIdle(); modelOf().phase.value == AppModel.Phase.SIGNED_IN }
         repeat(3) { screen.mainClock.advanceTimeByFrame() }
         assertEquals("Die Anmeldeseite ist noch da", "demo", typed(1))
+        debug("/__debug/silent?host=$host&s=0")
         screen.waitUntil(10_000) { screen.waitForIdle(); modelOf().expiredAccount?.userName == "Alex" }
         screen.mainClock.autoAdvance = true
         screen.waitForIdle()

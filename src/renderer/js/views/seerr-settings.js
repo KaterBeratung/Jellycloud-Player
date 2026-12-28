@@ -34,7 +34,7 @@ async function offerSystemNotices() {
 
 /**
  * Seerr gilt je Profil und nur mit einem Jellyfin-Konto (vorbelegt mit dem zuletzt bei Seerr angemeldeten, sonst mit dem des Profils; aenderbar).
- * Eingerichtet: Stand der Verbindung mit Symbol und Hinweis (beim Oeffnen geprueft, solange die Seite offen ist still alle 20 s), Adresse, Anmeldung,
+ * Eingerichtet: Stand der Verbindung mit Symbol und Hinweis (beim Oeffnen geprueft, danach folgt er der App), Adresse, Anmeldung,
  * "Erneut pruefen" und "Trennen" mit Rueckfrage; ist die Anmeldung abgelaufen, darunter "Erneut anmelden" mit Konto und Passwort. Nicht eingerichtet:
  * Adresse (aus der letzten Verbindung vorbelegt), Konto, Passwort und "Verbinden". Das Passwort bleibt nach keinem Versuch stehen, nur wenn es gar nicht
  * hinausging (das Zertifikat des Servers gilt nicht).
@@ -231,11 +231,7 @@ export function seerrPanel(page) {
   }
   paint();
   document.addEventListener('connection-state', () => paint(), { signal: page.signal });
-  // Beim Oeffnen pruefen (still, wenn schon verbunden) und, solange die Seite offen ist, alle 20 s still nachsehen: die Anzeige folgt dem Stand von selbst
+  // Beim Oeffnen pruefen (still, wenn schon verbunden). Danach folgt die Anzeige dem Stand: antwortet Seerr nicht, fragt der Takt der App weiter (connection.js)
   if (state.seerr) runSeerrCheck({ quiet: seerrState() === 'connected' });
-  const poll = setInterval(() => {
-    if (state.seerr && document.visibilityState === 'visible') runSeerrCheck({ quiet: true });
-  }, 20000);
-  page.signal.addEventListener('abort', () => clearInterval(poll));
   return box;
 }

@@ -5,6 +5,7 @@
 // Fusssatzes steht der Grund mit "Erneut versuchen". Antwortet mit dem ganzen Stand fuer PUT /request (JCSeerrRequests.editBody) oder null (abgebrochen).
 import { h, icon, tabStops } from '../dom.js';
 import { t } from '../i18n.js';
+import { seerrApi } from '../api.js';
 import { closeMenu, openModal, openMenu, retryLink } from '../ui.js';
 import { seerrExpired } from '../seerr-status.js';
 import { seerrMessage } from '../trouble.js';
@@ -39,8 +40,8 @@ export async function editRequestTarget(r, { permissions, title }) {
   const movie = r.mediaType === 'movie';
   const withUsers = Requests.canChangeRequester(permissions);
   const settled = (asked) => asked.then((list) => [list, null], (e) => [[], e]);
-  const fetchServers = () => settled(window.jc.seerrServices(movie).then((all) => Requests.serversFor(all, r)));
-  const fetchUsers = () => settled(window.jc.seerrRequesters());
+  const fetchServers = () => settled(seerrApi.seerrServices(movie).then((all) => Requests.serversFor(all, r)));
+  const fetchUsers = () => settled(seerrApi.seerrRequesters());
   const [firstServers, firstUsers] = await Promise.all([fetchServers(), withUsers ? fetchUsers() : [[], null]]);
   let [servers, serversFailed] = firstServers; // null, solange Seerr sie noch einmal nennt; warum sie fehlen
   if (['SEERR_AUTH', 'SEERR_STALE'].includes(serversFailed?.code)) throw serversFailed; // das sagt die Seite, das Blatt oeffnet nicht
@@ -93,7 +94,7 @@ export async function editRequestTarget(r, { permissions, title }) {
       choices = id === null ? NONE : null;
       paint();
       if (id === null) return;
-      const [found, e] = await window.jc.seerrServiceChoices({ movie, serverId: id }).then((x) => [x, null], (err) => [NONE, err]);
+      const [found, e] = await seerrApi.seerrServiceChoices({ movie, serverId: id }).then((x) => [x, null], (err) => [NONE, err]);
       const failed = await reason(e);
       if (mine !== choiceSeq) return;
       choices = found;

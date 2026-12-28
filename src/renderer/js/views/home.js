@@ -1,6 +1,6 @@
 import { arrange, h, icon } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
-import { api, backdropOf, itemsById, landscapeOf, logoOf, itemHref } from '../api.js';
+import { api, backdropOf, itemsById, landscapeOf, logoOf, itemHref, seerrApi } from '../api.js';
 import { state, updateSettings } from '../state.js';
 import { lazyImage, pageScroller, pageStatus, row, showPageStatus, skeletonRow, succeedRow, swapImage, titleOf, toastNotDone } from '../ui.js';
 import { fmtDuration, ticksToSec } from '../utils.js';
@@ -13,7 +13,7 @@ import { topTenRow } from './top-ten.js';
 import { SEERR_HOME_ROWS, buildSeerrRow, loadSeerrRow, savedRequests } from './seerr-rows.js';
 import { seerrConnectTip } from './seerr-tip.js';
 import { availableHint } from './available-hint.js';
-import { revisitSeerr, runSeerrCheck, seerrState } from '../connection.js';
+import { revisitSeerr, seerrState } from '../connection.js';
 import { pageError } from '../trouble.js';
 
 const Media = window.JCMedia;
@@ -538,15 +538,12 @@ export function homeView() {
     const key = topKey();
     const force = forceTopTen;
     forceTopTen = false;
-    const sure = seerrState() === 'connected';
-    // Sie kamen nicht. Ohne Verbindung kommen sie mit ihr nach. Steht sie erst, seit gefragt wurde, ging die Frage vielleicht noch an die Adresse, die nicht
-    // antwortet (dort wartet sie bis zum Ende ihrer Frist): gleich noch einmal
+    // Sie kamen nicht. Ohne Verbindung kommen sie mit ihr nach
     const missed = () => {
       if (seerrState() !== 'connected') owed = true;
-      else if (!sure && !destroyed) fillTopTen();
     };
     try {
-      const now = await window.jc.topTen({ window: topWindow(), force });
+      const now = await seerrApi.topTen({ window: topWindow(), force });
       if (now.failure) missed();
       topMemory = { key, result: topResult(now) };
     } catch (e) {
@@ -579,11 +576,10 @@ export function homeView() {
           if (!old || JSON.stringify(old._shown || []) === JSON.stringify(list)) return;
           putRow(seerrRow(id, list));
         },
-        // Gescheitert: was dasteht, bleibt. Ohne Verbindung kommt die Reihe mit ihr nach (nach einem Wechsel der Adresse fragt schon seerrChanged noch einmal).
-        // Gilt die Anmeldung nicht mehr, obwohl die Verbindung stand, sieht die App nach
-        (e) => {
+        // Gescheitert: was dasteht, bleibt. Ohne Verbindung kommt die Reihe mit ihr nach (nach einem Wechsel der Adresse fragt schon seerrChanged noch einmal);
+        // stand sie eben noch, sieht die App nach (connection.js askSeerr)
+        () => {
           if (seerrState() !== 'connected') owed = true;
-          else if (e?.code === 'SEERR_AUTH') runSeerrCheck({ quiet: true });
         }
       );
     }
@@ -620,6 +616,14 @@ export function homeView() {
     }
   }
   document.addEventListener('connection-state', onSeerr);
+
+  /** Seerr antwortet unter der anderen Adresse. Die Frage nach den Top 10 wartete sonst bei der ersten bis zum Ende ihrer Frist (uebrige Reihen: seerrChanged). */
+  function onAddress({ detail }) {
+    if (detail.service !== 'seerr' || detail.kind !== 'failover') return;
+    if (away) stale = true;
+    else fillTopTen();
+  }
+  document.addEventListener('address-changed', onAddress);
 
   // ---------- Laden ----------
 
@@ -795,6 +799,7 @@ export function homeView() {
       destroyed = true;
       clearTimeout(retry);
       document.removeEventListener('connection-state', onSeerr);
+      document.removeEventListener('address-changed', onAddress);
       hero?.destroy();
       arrivals.destroy();
     }

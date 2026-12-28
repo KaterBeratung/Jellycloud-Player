@@ -424,6 +424,43 @@ class TvFocusTest {
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-fokus-reihe-fort.png")
     }
 
+    /**
+     * Der Server ist nach einem Ausfall wieder da, und die Seite laedt still nach: der Fokus bleibt auf seiner Karte. Ging die Seite erst im Ausfall auf, hatte ihn
+     * "Erneut versuchen"; laedt sie von selbst, hat ihn ihr Reiter in der Leiste, und nach unten geht es in das Raster: er geht nicht mit dem Knopf verloren.
+     */
+    @Test fun fokusNachEinemAusfall() {
+        signIn()
+        toRow("continue")
+        key(Key.DirectionRight)
+        settle()
+        val card = focusedLabel()
+        val host = mock.removePrefix("http://")
+        fun outage(during: () -> Unit) {
+            debug("down?host=$host")
+            during()
+            val refresh = model().refresh.value
+            debug("down?host=$host&on=0")
+            repeat(15) { if (model().refresh.value == refresh) settle(1_000) }
+            assertTrue("spaetestens mit dem naechsten Takt", model().refresh.value > refresh)
+        }
+        outage {
+            screen.runOnUiThread { model().refreshAll() }
+            settle() // erst sein letztes Bild schickt die Anfragen ab
+            settle(1_500)
+        }
+        repeat(4) { settle(500); assertEquals("beim Nachladen", card, focusedLabel()) }
+
+        repeat(6) { if (!focusInBar()) key(Key.DirectionUp) }
+        outage {
+            key(Key.DirectionRight)
+            settle(1_500)
+            key(Key.DirectionDown)
+            waitFocus("ohne Server") { "Erneut versuchen" in it }
+        }
+        waitFocus("geladen") { focusInBar() && it.startsWith("Filme") }
+        toGrid()
+    }
+
     /** Ebenso bei der Rueckkehr: die Reihe ging, waehrend die Seite ihres letzten Titels offen war (bis 1.2.127 lag der Fokus danach im Bildkopf). */
     @Test fun reiheVerschwindetHinterDerSeiteDesTitels() {
         signIn()
@@ -584,8 +621,12 @@ class TvFocusTest {
         waitFocus("Eingabe") { it == "Code des anderen Geräts" }
         val field = hasSetTextAction() and hasContentDescription("Code des anderen Geräts")
         screen.onNode(field).performTextInput("111111")
-        // Die Taste "Fertig" der Tastatur bestaetigt
+        // Die Taste "Fertig" der Tastatur bestaetigt. Der Server lehnt ab, bevor ein Bild das Bestaetigen zeigt (so lange steht die Uhr der Bilder): bis 1.2.138
+        // blieb der Fokus dann im Feld
+        screen.mainClock.autoAdvance = false
         screen.onNode(field).performImeAction()
+        repeat(50) { Thread.sleep(10); shadowOf(Looper.getMainLooper()).idle() }
+        screen.mainClock.autoAdvance = true
         screen.waitForText("Der Code ist ungültig oder abgelaufen")
         waitFocus("nach der Meldung") { it == "Bestätigen" }
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-quickconnect-meldung.png")

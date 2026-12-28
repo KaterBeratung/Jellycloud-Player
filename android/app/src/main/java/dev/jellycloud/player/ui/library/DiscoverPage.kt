@@ -126,8 +126,8 @@ class DiscoverStore(private val movies: Boolean) {
     val hasLoaded: Boolean get() = shownQuery != null
     val swapping: Boolean get() = ResultSwapRule.hidesOld(shownQuery, query)
     val canLoadMore: Boolean get() = hasLoaded && error == null && !swapping && hasMore
-    /** Das Ergebnis der gewaehlten Abfrage steht da. */
-    val stands: Boolean get() = shownQuery == query && error == null
+    /** Das Ergebnis der gewaehlten Abfrage steht da, auch wenn eine weitere Seite scheiterte. */
+    val stands: Boolean get() = shownQuery == query && (error == null || titles.isNotEmpty())
     private val mediaType: String get() = if (movies) "movie" else "tv"
 
     /** Eine andere Liste oder ein anderes Genre: gilt sofort, eine laufende aeltere Antwort wird verworfen; die bisherigen Titel bleiben bis zur neuen. */
@@ -153,8 +153,7 @@ class DiscoverStore(private val movies: Boolean) {
     }
 
     /** Ueber `seerr` von vorn laden? Ja, wenn die erste Seite noch ueber eine fruehere Verbindung laedt oder nichts Brauchbares dasteht. */
-    fun startsOver(seerr: SeerrClient): Boolean =
-        if (isLoading) reloading.let { it != null && it !== seerr } else !hasLoaded || error != null && (titles.isEmpty() || swapping)
+    fun startsOver(seerr: SeerrClient): Boolean = if (isLoading) reloading.let { it != null && it !== seerr } else !stands
 
     /**
      * Erste Seite der gewaehlten Abfrage. `refused`: was Seerr ablehnte (`SeerrHub.refused`). Ergebnis: warum es nicht ging, sonst null.
@@ -290,15 +289,18 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
     // Das Konto, nicht die gerade benutzte Adresse: wechselt sie still, bleibt die Liste stehen
     val owner = seerrOwner()?.account
     remember(store, owner) { owner.also(store::forOwner) } // schon beim Aufbau: kein Bild mit den Titeln des vorigen
-    val reload = loadInStack("discover", owner?.takeIf { live }?.let { listOf(it, store.query) }) {
+    // Haengt die erste Seite noch, wenn Seerr sich zurueckmeldet (`tick`), beginnt sie neu; ein Ergebnis bleibt stehen
+    val tick by model.seerr.requestsTick.collectAsState()
+    val reload = loadInStack("discover", owner?.takeIf { live }?.let { listOf(it, store.query, tick) }) {
         val pulled = pulling
         if (pulled || !store.stands) model.seerr.client.value?.let { c ->
             store.reload(c, refused)?.let { reason -> if (pulled && store.error == null) capsule?.invoke(reason) }
         }
         pulling = false
     }
-    // Seerr antwortet wieder, die Anmeldung ist erneuert oder die Adresse eine andere: was scheiterte oder ueber die alte Verbindung haengt, laedt von selbst
-    LaunchedEffect(seerr, live) {
+    // Seerr antwortet wieder (auch, wenn es nur kurz fort war: `tick`), die Anmeldung ist erneuert oder die Adresse eine andere: was scheiterte oder ueber die
+    // alte Verbindung haengt, laedt von selbst
+    LaunchedEffect(seerr, live, tick) {
         val c = model.seerr.client.value
         if (!live || c == null) return@LaunchedEffect
         if (store.startsOver(c)) reload() else if (store.error != null) store.retry(c, refused)
@@ -307,8 +309,8 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
     val visible = remember(store.titles, onlyMissing) { SeerrBrowse.visible(store.titles, onlyMissing) }
     // Nachladen, wenn das Ende naht oder zu wenig zu sehen ist. `loads` gehoert dazu: blendet "Nur Fehlende" eine Seite ganz aus, ist sonst alles wie vor ihr,
     // und `snapshotFlow` meldet Gleiches nicht noch einmal (bis 1.2.128 blieb dann der Wartezeiger stehen). Eine Seite laedt neben dem Beobachten: haengt
-    // eine der vorigen Liste, blaettert die neue trotzdem weiter
-    LaunchedEffect(grid, store, seerr, live) {
+    // eine der vorigen Liste, blaettert die neue trotzdem weiter. Mit `tick` beginnt auch sie neu
+    LaunchedEffect(grid, store, seerr, live, tick) {
         val c = seerr ?: return@LaunchedEffect
         if (!live) return@LaunchedEffect
         snapshotFlow {

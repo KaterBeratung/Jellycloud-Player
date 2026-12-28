@@ -1,4 +1,4 @@
-import { seerrSession } from './connection.js';
+import { askSeerr, seerrSession } from './connection.js';
 
 /**
  * Name, Jahr und Plakat eines Titels bei Seerr. Anfragen und gemeldete Probleme nennen nur seine Nummer; was er ist, kostet je Titel eine Abfrage. Einmal
@@ -33,7 +33,8 @@ async function fetchMedia(s, key, { mediaType, tmdbId }) {
   if (s.active < PARALLEL) s.active++;
   else await new Promise((go) => s.waiting.push(go)); // uebernimmt den Platz der Abfrage, die fertig wird
   try {
-    const media = await window.jc.seerrMedia({ mediaType, tmdbId }).catch((e) => {
+    // Fuer die Bremse in connection.js sind alle Titel eine Abfrage: nennt Seerr keinen, luede sonst jede Handvoll die Seiten noch einmal
+    const media = await askSeerr(() => window.jc.seerrMedia({ mediaType, tmdbId }), 'seerrMedia').catch((e) => {
       if (e.status === 404) return null;
       throw e;
     });

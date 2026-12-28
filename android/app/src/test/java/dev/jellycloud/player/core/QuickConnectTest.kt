@@ -122,6 +122,27 @@ class QuickConnectTest {
         assertEquals(QuickConnect.Phase.READY, m.phase)
     }
 
+    /** Antwortete der Server beim Oeffnen nicht, fragt die Seite nach seiner Rueckkehr noch einmal: still, der eingegebene Code bleibt. */
+    @Test fun fragtNachDerRueckkehrNochEinmal() = runBlocking {
+        val s = Server().apply { enabled = { throw offline() } }
+        val m = s.authorizer()
+        m.prepare()
+        m.enter("4281")
+        assertEquals(QuickConnect.Phase.READY to "4281", m.phase to m.code)
+        s.enabled = { true }
+        m.catchUp()
+        assertEquals(QuickConnect.Phase.READY to "4281", m.phase to m.code)
+        s.enabled = { false }
+        m.catchUp()
+        assertEquals("die Frage ist beantwortet", QuickConnect.Phase.READY, m.phase)
+
+        s.enabled = { throw offline() }
+        m.prepare()
+        s.enabled = { false }
+        m.catchUp()
+        assertEquals(QuickConnect.Phase.DISABLED, m.phase)
+    }
+
     @Test fun ausgeschaltet() = runBlocking {
         val s = Server().apply { enabled = { false } }
         val m = s.authorizer()

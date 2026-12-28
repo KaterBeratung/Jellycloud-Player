@@ -97,6 +97,8 @@ object QuickConnect {
         private val state = MutableStateFlow(View(Phase.CHECKING, "", null))
         val view: StateFlow<View> = state.asStateFlow()
         private var epoch = 0
+        /** Ob Quick Connect eingeschaltet ist, sagte der Server zuletzt nicht (`asked`). */
+        private var unanswered = false
 
         val phase get() = state.value.phase
         val code get() = state.value.code
@@ -111,9 +113,21 @@ object QuickConnect {
             if (phase == Phase.WORKING) return
             val mine = ++epoch
             set(Phase.CHECKING, error = null)
-            val on = try { isEnabled() } catch (e: CancellationException) { throw e } catch (_: Exception) { true }
+            val on = asked()
             if (mine != epoch) return
             set(if (on) Phase.READY else Phase.DISABLED, code = if (on) code else "")
+        }
+
+        /** Ist Quick Connect eingeschaltet? Ohne Antwort gilt es als an: das Bestaetigen zeigt es dann. */
+        private suspend fun asked(): Boolean = try { isEnabled().also { unanswered = false } } catch (e: CancellationException) { throw e } catch (_: Exception) {
+            unanswered = true
+            true
+        }
+
+        /** Der Server antwortet wieder: die Frage ohne Antwort noch einmal, still, der eingegebene Code bleibt stehen. */
+        suspend fun catchUp() {
+            val mine = epoch
+            if (unanswered && phase == Phase.READY && !asked() && mine == epoch) set(Phase.DISABLED, "", null)
         }
 
         fun enter(input: String) {

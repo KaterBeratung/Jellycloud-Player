@@ -312,7 +312,7 @@ class LibraryTest {
                 screen.waitForIdle()
             }
             select(MainTab.MOVIES)
-            screen.waitUntil(10_000) { store.items.filter { it.userData?.played == true }.map { it.id }.containsAll(films) }
+            screen.waitUntil(10_000) { screen.waitForIdle(); store.items.filter { it.userData?.played == true }.map { it.id }.containsAll(films) }
         } finally {
             debug("/__debug/reset?all=1")
         }

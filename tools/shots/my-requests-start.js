@@ -2,12 +2,12 @@
 // festhalten, auch die Pruefung der Verbindung:
 //  - "Neustart" (der Hauptprozess baut Verbindung und Seerr neu auf, das Fenster laedt neu), waehrend Seerr noch nicht antwortet: die Reihe steht an ihrem Platz,
 //    ihre Karten sehen aus wie frische und oeffnen ihren Titel; bei unveraenderter Antwort bleibt sie unberuehrt, ein neuer Stand wechselt an ihrer Stelle
-//  - Seerr nicht erreichbar: sie bleibt; antwortet er wieder, bemerkt es der Minutentakt, und seine Reihen (auch die Top 10) kommen von selbst
-//  - Start unterwegs: die benutzte Adresse schweigt, die andere antwortet; die Top 10 gingen noch an die erste und kommen nach
+//  - Seerr nicht erreichbar: sie bleibt; antwortet er wieder, bemerkt es der Takt der App, und seine Reihen (auch die Top 10) kommen von selbst
+//  - Start unterwegs: die benutzte Adresse schweigt, die andere antwortet; die Top 10 gingen noch an die erste und fragen mit dem Wechsel gleich dort
 //  - Anmeldung abgelaufen, beim Start, waehrend die Startseite steht und waehrend Antworten unterwegs sind: seine Reihen gehen und kommen nicht zurueck, die
 //    Ablage bleibt fuer dasselbe Konto liegen
 //  - Seerr meldet ein fremdes Konto (anderes Jellyfin-Konto oder andere Nummer): alles Gemerkte geht in einem Schritt, waehrend die Startseite steht, waehrend
-//    sie noch laedt, in den Einstellungen und wenn es erst der Minutentakt bemerkt; auch Antworten von davor bringen nichts zurueck
+//    sie noch laedt, in den Einstellungen und wenn es erst der Takt der App bemerkt; auch Antworten von davor bringen nichts zurueck
 //  - neu angemeldet mit einem anderen Konto, getrennt, abgemeldet: die Ablage ist leer; zieht ein Server um, gehoert sie weiter demselben Konto
 //  - Abmelden: zieht der Server um, solange die Rueckfrage offen ist, meldet sie dasselbe Profil ab
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/my-requests-start.js
@@ -67,18 +67,16 @@ module.exports = async (ctx) => {
 
   ctx.win.setContentSize(1440, 900);
   await ctx.wait(400);
-  // Der Minutentakt der offenen App (notices.js, app.js) laesst sich ausloesen, statt eine Minute auf ihn zu warten; ab dem ersten Neustart
+  // Der Takt der App (connection.js) fragt nach 300 ms statt nach 10 s; ab dem ersten Neustart
   const dbg = ctx.win.webContents.debugger;
   dbg.attach('1.3');
   await dbg.sendCommand('Page.enable');
   await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
     source: `(() => {
-      const every = window.setInterval;
-      window.__minute = [];
-      window.setInterval = (fn, ms, ...rest) => (ms === 60000 && window.__minute.push(fn), every(fn, ms, ...rest));
+      const later = window.setTimeout;
+      window.setTimeout = (fn, ms, ...rest) => later(fn, ms === 10000 ? 300 : ms, ...rest);
     })()`
   });
-  const minute = () => ctx.run(`window.__minute.map((tick) => void tick()).length`);
   const waitFor = async (js, ms = 8000, step = 40) => {
     const end = Date.now() + ms;
     while (Date.now() < end) {
@@ -279,9 +277,8 @@ module.exports = async (ctx) => {
   await post('/__debug/request?id=3&status=3');
   SEERR.mode = 'ok';
   await ctx.run(`void (document.querySelector('.home').__same = true)`);
-  const ticks = await minute();
   const caughtUp = await waitFor(`${TOPS} === 2 && /Abgelehnt/.test(${MINE}?.textContent ?? '')`, 8000);
-  check('Seerr antwortet wieder: der Minutentakt bemerkt es, und die Startseite holt Anfragen und Top 10 nach, ohne neu zu entstehen', ticks === 2 && caughtUp && (await ctx.run(`document.querySelector('.home').__same === true`)), JSON.stringify({ ticks, top10: await ctx.run(TOPS), karten: labels(await look()) }));
+  check('Seerr antwortet wieder: der Takt der App bemerkt es, und die Startseite holt Anfragen und Top 10 nach, ohne neu zu entstehen', caughtUp && (await ctx.run(`document.querySelector('.home').__same === true`)), JSON.stringify({ top10: await ctx.run(TOPS), karten: labels(await look()) }));
 
   // Ein kurzer Ausfall mitten in der Arbeit: die Listen sind eben erst geladen (seerr-rows.js TTL_MS), es bewegt sich nichts
   SEERR.mode = 'down';
@@ -305,11 +302,14 @@ module.exports = async (ctx) => {
     hold(silent);
     await restart();
     const over = await waitSeerr('connected', 20000);
-    await ctx.wait(400);
-    const before = { merkliste: state.log.filter((l) => l.at === 'seerr:GET /discover/watchlist').length, trend: trendAsked(), reihen: await ctx.run(TOPS), platzhalter: await ctx.run(`document.querySelectorAll('.home .top10-row.loading').length`) };
-    release({ dead: true }); // erst jetzt scheitert, was noch an die schweigende ging
-    const came = (await until(topsFresh, 6000)) && (await waitFor(`${TOPS} === 2`, 2000));
-    check(`Die Adresse, unter der die Top 10 gefragt waren, schweigt, die andere antwortet (${saved ? 'alte Rangfolge gemerkt' : 'nichts gemerkt'}): die uebrigen Reihen fragen mit dem Wechsel dort, die Top 10 kommen von dort nach`, over && before.merkliste >= 1 && before.trend === 0 && before.reihen === (saved ? 2 : 0) && before.platzhalter === (saved ? 0 : 2) && came, JSON.stringify({ over, vorher: before, nachher: { trend: trendAsked(), reihen: await ctx.run(TOPS), frisch: topsFresh() } }));
+    const came = (await until(topsFresh, 3000)) && (await waitFor(`${TOPS} === 2`, 2000));
+    const watchlist = state.log.filter((l) => l.at === 'seerr:GET /discover/watchlist').length;
+    await markMine();
+    release({ dead: true }); // erst jetzt scheitert, was noch an die schweigende ging: darauf wartete niemand, und es aendert nichts mehr
+    await ctx.wait(900);
+    const later = await look();
+    check(`Die Adresse, unter der die Top 10 gefragt waren, schweigt, die andere antwortet (${saved ? 'alte Rangfolge gemerkt' : 'nichts gemerkt'}): alle Reihen von Seerr fragen mit dem Wechsel dort, auch die Top 10`, over && came && watchlist >= 1 && trendAsked() === 2, JSON.stringify({ over, came, merkliste: watchlist, trend: trendAsked() }));
+    check('...und dass die alten Fragen danach scheitern, aendert nichts', later.mark === 'gemerkt' && JSON.stringify(later.order) === JSON.stringify(first.order) && (await ctx.run(TOPS)) === 2 && (await seerrNow()) === 'connected', JSON.stringify({ mark: later.mark, order: later.order }));
     release();
   }
   await ctx.run(`window.jc.seerrSetAlternate({ url: '' }).then(() => null)`);
@@ -474,9 +474,8 @@ module.exports = async (ctx) => {
   const startK = await look();
   SEERR.mode = 'ok';
   SEERR.identity = 'fremdes-konto-0001';
-  await minute();
   const left = await waitFor(NOTHING, 6000);
-  check('Seerr antwortete beim Start nicht und meldet dann ein fremdes Konto: der Minutentakt bemerkt es, und alles Gemerkte ist fort', startK.cards?.length === 4 && left && (await seerrNow()) === 'unauthorized' && (await stored()) === null && !fs.existsSync(topFile), JSON.stringify({ karten: startK.cards?.length, stand: await seerrNow(), order: (await look()).order, ablage: await stored(), top10: fs.existsSync(topFile) }));
+  check('Seerr antwortete beim Start nicht und meldet dann ein fremdes Konto: der Takt der App bemerkt es, und alles Gemerkte ist fort', startK.cards?.length === 4 && left && (await seerrNow()) === 'unauthorized' && (await stored()) === null && !fs.existsSync(topFile), JSON.stringify({ karten: startK.cards?.length, stand: await seerrNow(), order: (await look()).order, ablage: await stored(), top10: fs.existsSync(topFile) }));
   SEERR.identity = null;
 
   // ---------- Neu angemeldet mit einem anderen Konto, Trennen ----------

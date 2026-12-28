@@ -1,6 +1,6 @@
 import { arrange, h, icon } from '../dom.js';
 import { t, tn, getLocale } from '../i18n.js';
-import { api, backdropOf, landscapeOf, posterOf, logoOf, isFolder } from '../api.js';
+import { api, backdropOf, landscapeOf, posterOf, logoOf, isFolder, seerrApi } from '../api.js';
 import { state } from '../state.js';
 import { cornerText, fillHeadMeta, infoBlock, lateRow, lazyImage, logoTitle, moreButton, onWidthChange, openMenu, pageNames, paintPlayButton, pageStatus, progressText, refreshCards, row, showPageStatus, toast, toastError, toastNotDone } from '../ui.js';
 import { redirect, rewrite } from '../router.js';
@@ -11,7 +11,7 @@ import { setAmbient } from '../ambient.js';
 import { endsAt, fmtBitrate, fmtDuration, fmtPercent, fmtSize, langName, ticksToSec } from '../utils.js';
 import { attachItemMenu, fromTop, itemStateChanged, playItem, resumeItem, savePlayed } from '../actions.js';
 import { detailBackdrop } from '../detail-backdrop.js';
-import { seerrUser } from '../connection.js';
+import { askServer, seerrState, seerrUser } from '../connection.js';
 import { openSeerrTitle } from '../seerr-open.js';
 import { editMetadata, identifyItem, deleteItem as deleteItemAdmin } from './admin-item.js';
 import { canReportIssue, openIssueDialog } from './issue-dialog.js';
@@ -300,8 +300,7 @@ export function detailView({ id, query }) {
       const key = JSON.stringify(req);
       if (key === outlook.key) return;
       Object.assign(outlook, { key, method: null, pending: true, failed: false });
-      window.jc
-        .playbackOutlook(req)
+      askServer(() => window.jc.playbackOutlook(req), `playbackOutlook ${item.Id}`)
         .then((r) => r?.method ?? null, () => null)
         .then((method) => {
           if (destroyed || outlook.key !== key) return; // inzwischen anders gewaehlt
@@ -667,22 +666,22 @@ export function detailView({ id, query }) {
     // (Apple-App Build 94, SeerrMissingSeasons). Dann fuehrt "Weitere Staffeln anfragen" im Menue "…" zu ihrer Seite bei Seerr, wo die Auswahl liegt.
     const tmdbId = item.Type === 'Movie' || isSeries ? Number(Links.providerId(item, 'tmdb')) : NaN;
     let openAtSeerr = null; // die Serie bei Seerr, solange sich Staffeln anfragen lassen
-    let seerrAsked = false;
+    let seerrMissing = true; // Seerr wurde noch nicht gefragt oder antwortete nicht
     const askSeerr = () => {
       const user = seerrUser();
       if (!user || !Number.isInteger(tmdbId) || tmdbId <= 0) return;
-      if (!seerrAsked) {
+      if (seerrMissing) {
         later.recommended.ask(async () => {
-          const list = await window.jc.seerrRelated({ mediaType: isSeries ? 'tv' : 'movie', tmdbId, kind: 'recommendations' });
+          const list = await seerrApi.seerrRelated({ mediaType: isSeries ? 'tv' : 'movie', tmdbId, kind: 'recommendations' });
           return list?.length ? [row(t('seerr.page.recommended'), list, { render: (r, i) => requestCard(r, i) })] : [];
         });
       }
-      seerrAsked = true;
+      seerrMissing = false;
       if (!isSeries) return;
-      window.jc
+      seerrApi
         .seerrDetails({ mediaType: 'tv', mediaId: tmdbId })
         .then((d) => (openAtSeerr = d.seasonList.length && Requests.canRequestMore({ mediaType: 'tv', status: d.status, seasonList: d.seasonList, permissions: user.permissions }) ? d : null))
-        .catch(() => {}); // unbekannt oder nicht erreichbar: der Eintrag fehlt
+        .catch(() => (seerrMissing = true)); // unbekannt oder nicht erreichbar: der Eintrag fehlt
     };
     askSeerr();
 
@@ -752,7 +751,15 @@ export function detailView({ id, query }) {
       paintMeta,
       selectionChanged,
       askSeerr,
-      seerrMissing: () => !seerrAsked
+      /** Was der Server oder Seerr der Seite schuldig blieb, noch einmal. */
+      catchUp() {
+        for (const r of Object.values(later)) r.again();
+        if (seerrMissing) askSeerr();
+        if (outlook.failed) {
+          outlook.key = null;
+          paintBadges();
+        }
+      }
     };
   }
 
@@ -938,7 +945,12 @@ export function detailView({ id, query }) {
   }
 
   load();
-  const onConnection = () => page?.seerrMissing() && page.askSeerr(); // Seerr antwortete beim Aufbau der Seite noch nicht
+  let seerrWas = seerrState();
+  const onConnection = () => {
+    const before = seerrWas;
+    seerrWas = seerrState();
+    if (seerrWas === 'connected' && before !== 'connected') page?.catchUp(); // Seerr antwortete beim Aufbau der Seite noch nicht oder war weg
+  };
   document.addEventListener('connection-state', onConnection);
 
   return {
@@ -962,11 +974,19 @@ export function detailView({ id, query }) {
       page?.hasPlayed(played);
       if (page && ids.some(page.concerns)) page.refresh();
     },
-    /** Die offenen Seiten laden still nach (actions.js contentChanged): Stand, "Abspielen", Folgen und die Karten der Reihen an ihrem Platz. */
-    refreshContent() {
+    /**
+     * Die offenen Seiten laden still nach (actions.js contentChanged): Stand, "Abspielen", Folgen, die Karten der Reihen an ihrem Platz und was ausblieb. Laedt
+     * der Titel noch, fragte er vielleicht, als der Server weg war: dann danach. Auch wenn die Seite dann steht, koennen ihr die Staffeln oder Teile fehlen.
+     */
+    async refreshContent() {
       refreshCards([el]);
-      return page ? page.refresh() : load();
+      await loading;
+      if (destroyed || leads) return;
+      if (!page) return load();
+      page.catchUp();
+      return page.refresh();
     },
+    catchUp: () => page?.catchUp(),
     /** Bei Seerr hat sich etwas geaendert (eine Anfrage): sind noch Staffeln offen? */
     seerrChanged: () => page?.askSeerr(),
     /** Die Wiedergabe waehlt jetzt vielleicht andere Spuren (Einstellungen, Ausgabegeraet) oder laeuft auf einem anderen Geraet: Tags und Informationen nennen es. */

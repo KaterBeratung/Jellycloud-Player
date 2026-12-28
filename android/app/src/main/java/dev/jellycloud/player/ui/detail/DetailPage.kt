@@ -225,10 +225,11 @@ fun DetailPage(page: Page.Detail) {
         try { store.loadCollections(c) } catch (e: JellyfinError) { model.refused(c, e) }
     }
     dev.jellycloud.player.ui.shell.CollectInStack("itemChanged", c, model.itemChanged) { id -> guarded { store.refresh(c, id) } }
-    // "Empfohlen" (Seerr): neu, wenn der Titel geladen ist oder sich Seerr bzw. das Konto dort aendert; die Staffeln auch nach einer Anfrage
+    // "Empfohlen" (Seerr) und die Staffeln: neu, wenn der Titel geladen ist, sich Seerr bzw. das Konto dort aendert, nach einer Anfrage und wenn Seerr
+    // wieder antwortet
     val tmdb = ExternalLinks.providerId(store.item, "Tmdb")
     val requestsTick by model.seerr.requestsTick.collectAsState()
-    loadInStack("recommended", listOf(store.item?.id, tmdb, seerrClient, seerrUser?.id)) { store.loadRecommended(seerrClient, seerrUser != null) }
+    loadInStack("recommended", listOf(store.item?.id, tmdb, seerrClient, seerrUser?.id, requestsTick)) { store.loadRecommended(seerrClient, seerrUser != null) }
     loadInStack("missingSeasons", listOf(store.item?.id, tmdb, seerrClient, seerrUser?.id, seerrUser?.permissions, requestsTick)) {
         store.loadMissingSeasons(seerrClient, seerrUser?.permissions)
     }
@@ -813,7 +814,6 @@ private fun DetailMoreButton(shown: BaseItem, store: DetailStore, tracks: PageTr
     val nav = LocalNavigator.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val seerrConnection by model.seerr.connection.collectAsState()
     val seerrUser by model.seerr.user.collectAsState()
     var open by remember { mutableStateOf(false) }
     val sub = remember { SubmenuState<MoreSub>() }
@@ -823,8 +823,7 @@ private fun DetailMoreButton(shown: BaseItem, store: DetailStore, tracks: PageTr
     // "Von vorn", wenn es eine Stelle zum Fortsetzen gibt, bei Teilen auch, wenn es in einem spaeteren weiterginge (beginnt beim ersten Teil)
     val canRestart = playable && (shown.resumeSeconds != null || (store.parts?.resumeIndex ?: 0) > 0)
     val selectors = playable && store.detailsReady && tracks.source != null
-    val canReport = seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED && (shown.isMovie || shown.isSeries || shown.isEpisode) &&
-        dev.jellycloud.player.core.SeerrRequests.Issues.canReport(seerrUser?.permissions)
+    val canReport = (shown.isMovie || shown.isSeries || shown.isEpisode) && dev.jellycloud.player.core.SeerrRequests.Issues.canReport(seerrUser?.permissions)
     val favorite = shown.userData?.isFavorite == true
     fun close() { open = false }
     Box {
@@ -963,7 +962,6 @@ internal fun TvActions(
     val model = LocalAppModel.current
     val playItem = rememberPlayStart()
     val context = LocalContext.current
-    val seerrConnection by model.seerr.connection.collectAsState()
     val seerrUser by model.seerr.user.collectAsState()
     var report by rememberIssueReport(shown)
     val playable = shown.isMovie || shown.isEpisode
@@ -971,8 +969,7 @@ internal fun TvActions(
     val trailer = remember(shown.id) { Media.trailerVideoId(shown) }
     val played = store.played
     val favorite = shown.userData?.isFavorite == true
-    val canReport = seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED && (shown.isMovie || shown.isSeries || shown.isEpisode) &&
-        dev.jellycloud.player.core.SeerrRequests.Issues.canReport(seerrUser?.permissions)
+    val canReport = (shown.isMovie || shown.isSeries || shown.isEpisode) && dev.jellycloud.player.core.SeerrRequests.Issues.canReport(seerrUser?.permissions)
     val actions = buildList {
         if (canRestart) add(TvAction(JcIcons.Restart, stringResource(R.string.start_over)) {
             playItem.start(playRequest(shown, shown, store, tracks, fromStart = true))
