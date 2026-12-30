@@ -97,6 +97,16 @@ module.exports = async (ctx) => {
   await ctx.wait(Math.max(0, 11000 - (Date.now() - tOn)));
   check('Das Banner bleibt auf der Folie, solange der Trailer laeuft (kein Wechsel nach 9 s)', (await activeIndex()) === 0, `Folie ${await activeIndex()}`);
   check('Waehrenddessen laeuft kein Zeitbalken an den Punkten', await ctx.run(`!document.querySelector('.hero-dots .dot.run')`));
+  // Weichzeichner: ueber dem laufenden Trailer keiner (sonst rechnet die Grafik ihn fuer jedes Bild neu), mit angehaltenem Trailer wieder
+  const blur = () => ctx.run(`['.navpill', '.hero-dots'].map((s) => getComputedStyle(document.querySelector(s)).backdropFilter)`);
+  const during = await blur();
+  check('Solange der Trailer laeuft, zeichnen Leiste und Punkte nichts weich', during.every((v) => v === 'none'), JSON.stringify(during));
+  await ctx.run(`document.querySelector('#view').scrollTo({ top: document.querySelector('.hero').offsetHeight * 0.55, behavior: 'instant' })`);
+  check('Mehr als ein Drittel weggescrollt: der Trailer haelt an', await waitFor(`!!document.querySelector('.hero-slide.active.has-trailer.tr-paused')`, 3000));
+  const paused = await blur();
+  check('...und die Glasflaechen zeichnen wieder weich', paused.every((v) => v.startsWith('blur(')), JSON.stringify(paused));
+  await ctx.run(`document.querySelector('#view').scrollTo({ top: 0, behavior: 'instant' })`);
+  check('Zurueckgescrollt: der Trailer laeuft weiter', await waitFor(`!!document.querySelector('.hero-slide.active.has-trailer:not(.tr-paused)')`, 3000));
 
   // Trailer zum Ende springen lassen: das Banner geht danach zur naechsten Folie, und die startet ihren eigenen Trailer
   await ctx.run(`document.querySelector('.hero-slide.active .trailer iframe').contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'seekTo', args: [592, true] }), '*')`);

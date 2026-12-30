@@ -358,7 +358,7 @@ function createHero(entries, { autoplay, trailers, targets: initialTargets, star
   el.addEventListener('focusout', () => schedule());
   go(start);
 
-  // Ganz hinausgescrollt ruht das Banner (Apple Build 107: bis dahin blaetterte und zoomte es unsichtbar weiter, und die Grafik setzte die ganze Zeit
+  // Ganz hinausgescrollt ruht das Banner (Apple Build 107: bis dahin blaetterte es unsichtbar weiter, und die Grafik setzte die ganze Zeit
   // Bilder zusammen); zurueck im Bild beginnt die gezeigte Folie von vorn (Bild, Trailer, Zeit bis zur naechsten). Beobachtet ab dem naechsten Bild,
   // wenn das Banner in der Seite steht (vorher meldete der Beobachter es als unsichtbar)
   const watcher = new IntersectionObserver((list) => {

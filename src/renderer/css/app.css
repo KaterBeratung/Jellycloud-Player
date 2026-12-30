@@ -491,13 +491,9 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .hero-slide { position: absolute; inset: 0; opacity: 0; visibility: hidden; transition: opacity calc(950ms * var(--dur)) var(--ease), visibility 0s linear calc(950ms * var(--dur)); }
 .hero-slide.active { opacity: 1; visibility: inherit; transition-delay: 0s; z-index: 1; } /* inherit statt visible: sonst schiene das Banner durch eine Maske, die die App verdeckt (html.covered) */
 .hero-bg { position: absolute; inset: 0; }
-.hero-bg img { object-position: center 24%; transform-origin: 72% 38%; }
-.hero-slide.active .hero-bg img { animation: kenburns 18s ease-out both; }
-/* Hinausgescrollt ruht das Banner (home.js): das Bild steht still; zurueck im Bild zoomt es von vorn */
-.hero.resting .hero-slide.active .hero-bg img { animation: none; }
-/* Das Bild zoomt langsam heraus (Apple-App Build 95, DriftingPicture: "man sieht mehr vom Bild"): es steht vergroessert und geht fast auf seine Groesse;
-   die letzten 2 % bleiben, damit an keinem Rand eine Kante der Bildflaeche zu sehen ist (Haarlinie am Banner) */
-@keyframes kenburns { from { transform: scale(1.1) translate3d(-1%, -0.7%, 0); } to { transform: scale(1.02); } }
+/* Das Bild steht still (bis 1.2.144 zoomte es langsam heraus, wie in der Apple-App): das allein lastete die Grafik aus, solange die Startseite vorne war, und
+   eingebaute Grafik ruckelte dabei. 2 % groesser als die Flaeche, damit an keinem Rand eine Kante der Bildflaeche zu sehen ist (Haarlinie am Banner) */
+.hero-bg img { object-position: center 24%; transform: scale(1.02); }
 .hero-shade { position: absolute; inset: 0; }
 .hero-content { position: absolute; left: var(--pad); display: flex; flex-direction: column; align-items: flex-start; }
 .hero-slide.active .hero-content > * { animation: rise calc(760ms * var(--dur)) var(--ease) backwards; animation-delay: calc(var(--k, 0) * 80ms + 160ms); }
@@ -1216,7 +1212,6 @@ html:not([data-compact='on']) .navrow:has(.gcast-btn):has(.now-playing) > .grow 
 .hero-shade { --hs-l: 62%; --hs-m: 30%; --hs-t: 45%; --hs-b: 82%; --hs-c: 30%; --hs-e: 58%; background: linear-gradient(0deg, var(--page) 1%, color-mix(in srgb, var(--page) var(--hs-b), transparent) 16%, color-mix(in srgb, var(--page) var(--hs-c), transparent) 36%, color-mix(in srgb, var(--page) calc(var(--hs-c) * 0.3), transparent) calc((36% + var(--hs-e)) / 2), transparent calc(var(--hs-e) + 4%)), linear-gradient(90deg, rgb(0 0 0 / var(--hs-l)) 0%, rgb(0 0 0 / var(--hs-m)) 38%, rgb(0 0 0 / calc(var(--hs-m) * 0.32)) 55%, transparent 74%), linear-gradient(180deg, rgb(0 0 0 / var(--hs-t)) 0%, rgb(0 0 0 / calc(var(--hs-t) * 0.3)) 12%, transparent 24%); transition: --hs-l calc(900ms * var(--dur)) var(--ease), --hs-m calc(900ms * var(--dur)) var(--ease), --hs-t calc(900ms * var(--dur)) var(--ease), --hs-b calc(900ms * var(--dur)) var(--ease), --hs-c calc(900ms * var(--dur)) var(--ease), --hs-e calc(900ms * var(--dur)) var(--ease); }
 .hero-slide.has-trailer .hero-shade { --hs-l: 36%; --hs-m: 14%; --hs-t: 22%; --hs-b: 70%; --hs-c: 14%; --hs-e: 46%; }
 /* Im Banner bleibt alles stehen (Titel, Angaben, Beschreibung, Knoepfe), nur ein staerkerer Textschatten haelt sie ueber hellen Szenen lesbar. */
-.hero-slide.has-trailer .hero-bg img { animation-play-state: paused; } /* das Bild darunter muss nicht weiter zoomen (spart Grafikarbeit) */
 .hero-slide.has-trailer .hero-content { text-shadow: 0 1px 2px rgb(0 0 0 / 0.6), 0 2px 22px rgb(0 0 0 / 0.7); }
 /* Knoepfe 30 pt ueber der Unterkante wie am Mac (HeroSlideView.bottomInset); die Reihen ragen 40 px in den Fuss des Banners, ihre erste Ueberschrift steht so
    rund 52 px unter den Knoepfen (Mac: 30 + 22) */
@@ -1265,6 +1260,10 @@ html:not([data-compact='on']) .navrow:has(.gcast-btn):has(.now-playing) > .grow 
    ========================================================================== */
 .trailer { position: absolute; inset: 0; overflow: hidden; clip-path: inset(0); contain: paint; opacity: 0; pointer-events: none; transition: opacity calc(900ms * var(--dur)) var(--ease); }
 .trailer.on { opacity: 1; }
+/* Solange im Banner der Startseite ein Trailer laeuft, zeichnet nichts darueber weich: sonst rechnet die Grafik den Weichzeichner fuer jedes Bild des Videos neu, und
+   das Video kann nicht an ihr vorbei auf den Schirm (bis 1.2.144; auf eingebauter Grafik ruckelte dabei das Scrollen). Die Glasflaechen behalten Verlauf, Rand und
+   Toenung. Nicht auf der Detailseite: dort kaeme beim Klick auf "Abspielen" der Vorhang erst nach rund 400 statt 200 ms (play-handover.js) */
+body:has(.hero-slide.has-trailer:not(.tr-paused)) :is(.navpill, .upd-cap, .hero-dots, .handoff, .seerr-tip, .avail-card, .notice-cap), body:has(.hero-slide.has-trailer:not(.tr-paused)) .topbar::after { backdrop-filter: none; }
 /* Der Rahmen hat eine feste Groesse je Qualitaetsstufe, Standard 4K (--tr-w/--tr-h; YouTube waehlt die Qualitaet nach der Playergroesse), trailer.js skaliert ihn per --tr-scale auf die Flaeche
    (auf ein Raster gelegt, damit keine Naht in der Mitte bleibt) und setzt seine Mitte auf einen ganzen Bildpunkt (--tr-cx/--tr-cy; ohne Angabe die Mitte der Ebene). */
 .trailer iframe { position: absolute; left: var(--tr-cx, 50%); top: var(--tr-cy, 50%); width: var(--tr-w, 1920px); height: var(--tr-h, 1080px); border: 0; transform: translate(-50%, -50%) scale(var(--tr-scale, 1)); transform-origin: center; }
@@ -2048,7 +2047,7 @@ html[data-compact='on'] .settings .page-title { padding-top: 0; }
    die Startanimation laeuft ruhig (splash.js). */
 @keyframes fade-in { from { opacity: 0; } }
 :root[data-anim='reduced'] :is(.card, .hero-slide.active .hero-content > *, .detail-info > *, .ep, .person, .rise, .person-head, .person-bio, .notice-card) { animation: none; }
-:root[data-anim='reduced'] :is(.sk, .hero-slide.active .hero-bg img, .connect-col.shake) { animation: none; }
+:root[data-anim='reduced'] :is(.sk, .connect-col.shake) { animation: none; }
 :root[data-anim='reduced'] :is(.page-enter, .settings-panel, .detail-bd-img, .connect-card, .qc-outcome, .trailer-ctl, .mdl, .upd-cap) { animation-name: fade-in; }
 :root[data-anim='reduced'] :is(.menu, .menu.open, .menu.closing) { transform: none; }
 :root[data-anim='reduced'] :is(.card .thumb, .card:hover .thumb, .card:focus-visible .thumb) { transform: none; }

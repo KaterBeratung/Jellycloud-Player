@@ -167,19 +167,19 @@ module.exports = async (ctx) => {
   // ---------- 6. Ruhe beim Hinausscrollen ----------
   mouseAway();
   await ctx.wait(400);
-  check('Im Bild: das Banner wechselt von selbst (Zeitbalken laeuft), das Bild zoomt', await waitFor(`!!document.querySelector('.home .hero-dots .dot.run') && !document.querySelector('.home .hero.resting')`, 3000));
+  check('Im Bild: das Banner wechselt von selbst (Zeitbalken laeuft)', await waitFor(`!!document.querySelector('.home .hero-dots .dot.run') && !document.querySelector('.home .hero.resting')`, 3000));
+  check('...und sein Bild steht still (kein dauernder Zoom)', (await ctx.run(`getComputedStyle(document.querySelector('.home .hero-slide.active .hero-bg img') ?? document.body).animationName`)) === 'none');
   await ctx.run(`(() => { const v = document.querySelector('#view'); v.scrollTo({ top: document.querySelector('.home .hero').getBoundingClientRect().bottom + v.scrollTop + 200, behavior: 'instant' }); })()`);
   const rested = await waitFor(`!!document.querySelector('.home .hero.resting')`, 3000);
-  const rest = await ctx.run(`({ run: !!document.querySelector('.home .hero-dots .dot.run'), anim: getComputedStyle(document.querySelector('.home .hero-slide.active .hero-bg img') ?? document.body).animationName })`);
-  check('Ganz hinausgescrollt ruht das Banner: kein Zeitbalken, kein Zoom', rested && !rest.run && rest.anim === 'none', JSON.stringify(rest));
+  const rest = await ctx.run(`({ run: !!document.querySelector('.home .hero-dots .dot.run') })`);
+  check('Ganz hinausgescrollt ruht das Banner: kein Zeitbalken', rested && !rest.run, JSON.stringify(rest));
   const i0 = await activeIndex();
   await ctx.wait(10500);
   check('...und wechselt nicht (laenger als die 9 s bis zur naechsten Folie)', (await activeIndex()) === i0, `${i0} -> ${await activeIndex()}`);
   await ctx.run(`document.querySelector('#view').scrollTo({ top: 0, behavior: 'instant' })`);
   mouseAway();
   const awake = await waitFor(`!document.querySelector('.home .hero.resting') && !!document.querySelector('.home .hero-dots .dot.run')`, 3000);
-  const anim = await ctx.run(`getComputedStyle(document.querySelector('.home .hero-slide.active .hero-bg img') ?? document.body).animationName`);
-  check('Zurueck im Bild laeuft es weiter (Zeitbalken, Zoom von vorn)', awake && anim === 'kenburns', anim);
+  check('Zurueck im Bild laeuft es weiter (Zeitbalken)', awake);
 
   // ---------- 7. Kleines Fenster ----------
   ctx.win.setContentSize(1024, 700);

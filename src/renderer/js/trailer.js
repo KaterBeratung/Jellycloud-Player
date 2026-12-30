@@ -468,6 +468,7 @@ export function createTrailer({ host, videoId, muted = true, delaySec = 0, quali
       clearTimeout(releaseTimer);
       releaseTimer = null;
     }
+    host.classList.toggle('tr-paused', blocked() || !inView); // angehalten steht das Bild: dann darf darueber wieder weichgezeichnet werden (CSS)
     if (blocked() || !inView) {
       clearTimeout(giveUpTimer);
       if (frame && !document.documentElement.classList.contains('playing')) post('pauseVideo'); // laeuft die Uebergabe an den Player, haelt der Beobachter unten ihn an
@@ -477,13 +478,13 @@ export function createTrailer({ host, videoId, muted = true, delaySec = 0, quali
     } else if (ready) start();
   }
 
-  // Aus dem Blick gescrollt: pausieren; zurueck: weiter
+  // Weggescrollt: pausieren; zurueck: weiter. Schon wenn mehr als ein gutes Drittel fehlt: Video und Scrollen zugleich sind fuer eingebaute Grafik zu viel
   const io = new IntersectionObserver(
     (entries) => {
-      inView = entries.some((x) => x.isIntersecting);
+      inView = entries[entries.length - 1].intersectionRatio >= 0.6;
       onVisibility();
     },
-    { threshold: 0.15 }
+    { threshold: 0.6 }
   );
   io.observe(host);
 
@@ -546,7 +547,7 @@ export function createTrailer({ host, videoId, muted = true, delaySec = 0, quali
       window.removeEventListener('resize', onActivity);
       focusInfo?.remove();
       focusInfo = null;
-      host.classList.remove('has-trailer', 'tr-focus');
+      host.classList.remove('has-trailer', 'tr-focus', 'tr-paused');
       fadeHost.style.removeProperty('--tr-fade');
       fadeHost.style.removeProperty('--tr-ty');
       fadeHost.style.removeProperty('--tr-tx');
