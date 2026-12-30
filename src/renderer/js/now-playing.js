@@ -22,7 +22,7 @@ const isTv = () => document.documentElement.dataset.form === 'tv';
  * dem Cast-Zeichen bzw. dem Profilsymbol): ein verborgener Knopf darin zaehlte fuer Fokus, Bildschirmleser und Masse der Kapsel mit.
  */
 export function nowPlayingButton(before) {
-  const btn = h('button', { class: 'tool now-playing', type: 'button', 'aria-haspopup': 'dialog' }, icon('play-circle', 21));
+  const btn = h('button', { class: 'tool now-playing', type: 'button', 'aria-haspopup': 'dialog' }, icon('play-circle-fill', 21));
   btn.addEventListener('click', () => openNowPlaying());
   const paint = () => {
     const n = feed.streams.length;
