@@ -28,7 +28,7 @@ class PlayerIconsTest {
     private val names = mapOf(
         "jc_ic_audio" to "audio", "jc_ic_back" to "chevron-left", "jc_ic_check" to "check", "jc_ic_next" to "skip-next", "jc_ic_parts" to "parts",
         "jc_ic_pause" to "pause", "jc_ic_picture" to "sliders", "jc_ic_play" to "play", "jc_ic_replay" to "restart", "jc_ic_replay_forward" to "refresh",
-        "jc_ic_speed" to "speed", "jc_ic_subtitles" to "subtitles", "jc_ic_version" to "layers"
+        "jc_ic_speed" to "speed", "jc_ic_subtitles" to "subtitles", "jc_ic_version" to "layers", "jc_ic_volume" to "volume", "jc_ic_volume_mute" to "volume-mute"
     )
     /** Das Zeichen von Google Cast steht nicht in Phosphor: dieselben Pfade wie in der App (`CastGlyph`). */
     private val castOutline = JcIcons.CAST_FRAME + JcIcons.CAST_WAVES.joinToString("")
@@ -75,9 +75,13 @@ class PlayerIconsTest {
         controls.setNextAvailable(true)
         controls.setDurationHint(48 * 60_000L)
         controls.setActive(true)
-        controls.show()
+        val audio = context.getSystemService(android.media.AudioManager::class.java)
+        audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC) * 3 / 5, 0)
         // ohne Fenster erbt nichts eine Leserichtung, und das Symbol vor "Nächste Folge" fehlte im Bild
         val root = FrameLayout(context).apply { layoutDirection = android.view.View.LAYOUT_DIRECTION_LTR; setBackgroundColor(0xFF27435E.toInt()); addView(controls) }
+        // am Fenster, sonst laeuft keine Einblendung und die Lautstaerke fehlte im Bild
+        (org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get().window.decorView as android.view.ViewGroup).addView(root)
+        controls.show()
         val w = context.resources.displayMetrics.widthPixels
         val h = context.resources.displayMetrics.heightPixels
         root.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))

@@ -33,7 +33,8 @@ import java.util.Locale;
  * Eigene Steuerung des Players im Stil der Jellycloud-Oberflaeche (wie der Player unter Windows, src/player/player.css "Liquid Glass"), statt der
  * Standardsteuerung von Media3:
  *  - oben: runder Glasknopf Zurueck, Titel, Folge und Tags, rechts eine Glas-Kapsel mit Tonspur, Untertiteln, "Qualitaet & Bildformat" und Tempo (bei
- *    mehreren Fassungen auch Version, bei einem Film aus mehreren Dateien auch Teile);
+ *    mehreren Fassungen auch Version, bei einem Film aus mehreren Dateien auch Teile), ganz rechts die Lautstaerke (VolumeBar, nicht am Fernseher);
+ *    nach einer Lautstaerketaste steht sie auch ohne die Steuerung da (Apple 151.260);
  *  - Mitte: grosser weisser Knopf Abspielen/Pause zwischen -10 s und +10 s (Laden: Ring im Knopf);
  *  - unten: "Naechste Folge" und die Zeitleiste (SeekBarView) mit gespielter und verbleibender Zeit.
  * Tippen blendet ein und aus; Doppeltippen links/rechts springt 10 s (weiteres Tippen auf derselben Seite zaehlt weiter). Beim Abspielen blendet die
@@ -92,8 +93,12 @@ final class PlayerControls extends FrameLayout {
     /** Kleinste Beruehrflaeche (dp) und Hoehe von Zurueck und Kapsel in der Leiste oben: beide gleich hoch. */
     private static final int TOUCH_DP = 48;
     private static final int BAR_DP = 52;
+    /** Was der Titel ueber sein Mindestmass hinaus behaelt, solange die Lautstaerke noch kuerzer werden kann. */
+    private static final int TITLE_EXTRA_DP = 96;
     /** So lange zaehlt weiteres Tippen auf derselben Seite nach einem Doppeltippen weiter. */
     private static final long STREAK_MS = 700L;
+    /** So lange nach der letzten Lautstaerketaste bleibt die Leiste auch ohne die Steuerung stehen. */
+    private static final long VOLUME_MS = 3000L;
 
     private final float d;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -138,7 +143,17 @@ final class PlayerControls extends FrameLayout {
     private long streakUntil;
     private int streakSide; // -1 links, 1 rechts
     private boolean streakTap;
+    /** Lautstaerke oben rechts und ihr Platz in der Leiste oben; null am Fernseher und bei fester Lautstaerke. Sie liegt neben der Steuerung, nicht in ihr:
+     *  so kann sie allein stehen. */
+    private final VolumeBar volume;
+    private final View volumeSlot;
+    private boolean volumeOn; // sie ist zu sehen oder blendet gerade ein
+    private boolean volumeHeld; // eine Lautstaerketaste ist noch keine 3 s her
 
+    private final Runnable volumeDone = () -> {
+        volumeHeld = false;
+        if (!shown) fadeVolume(false);
+    };
     private final Runnable hideLater = () -> {
         if (canAutoHide()) hide();
     };
@@ -146,6 +161,7 @@ final class PlayerControls extends FrameLayout {
         @Override
         public void run() {
             updateTimes();
+            if (volume != null) volume.refresh(true); // auch was am Kopfhoerer oder in den Schnelleinstellungen gestellt wird
             if (shown && active) handler.postDelayed(this, 250);
         }
     };
@@ -228,6 +244,35 @@ final class PlayerControls extends FrameLayout {
         castButton.setVisibility(GONE);
         cluster.addView(castButton);
         top.addView(cluster, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (VolumeBar.available(c)) {
+            volumeSlot = new View(c);
+            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(dp(VolumeBar.WIDTH_DP), dp(BAR_DP));
+            slot.leftMargin = dp(10);
+            top.addView(volumeSlot, slot);
+            volume = new VolumeBar(c, texts, new VolumeBar.Listener() {
+                @Override
+                public void onDrag(boolean dragging) {
+                    if (dragging) {
+                        handler.removeCallbacks(hideLater);
+                        handler.removeCallbacks(volumeDone);
+                    } else {
+                        if (volumeHeld) holdVolume();
+                        poke();
+                    }
+                }
+
+                @Override
+                public void onUse() {
+                    if (volumeHeld) holdVolume();
+                    poke();
+                }
+            });
+            volume.setAlpha(0f);
+            volume.setVisibility(INVISIBLE);
+        } else {
+            volumeSlot = null;
+            volume = null;
+        }
         chrome.addView(top, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
         // ---- Mitte ----
@@ -342,6 +387,8 @@ final class PlayerControls extends FrameLayout {
             });
         });
 
+        if (volume != null) addView(volume, new LayoutParams(dp(VolumeBar.WIDTH_DP), dp(BAR_DP))); // ueber der Steuerung, an ihrem Platz (onLayout)
+
         // Laden ohne Steuerung: weisser Ring mitten im Bild (mit Steuerung dreht er sich im Knopf)
         freeRing = new ProgressBar(c);
         freeRing.setIndeterminateTintList(ColorStateList.valueOf(Color.WHITE));
@@ -447,7 +494,7 @@ final class PlayerControls extends FrameLayout {
         Runnable undim = () -> arrow.setAlpha(1f);
         f.setOnClickListener(v -> {
             host.onSeekBy(forward ? STEP_MS : -STEP_MS, false);
-            if (animationsOff()) {
+            if (animationsOff(getContext())) {
                 arrow.removeCallbacks(undim);
                 arrow.setAlpha(JumpTurn.DIM_ALPHA);
                 arrow.postDelayed(undim, JumpTurn.DIM_MS);
@@ -494,8 +541,8 @@ final class PlayerControls extends FrameLayout {
     }
 
     /** Hat das System die Animationen abgeschaltet ("Animationen entfernen", Dauer-Skala 0)? Dann springt jede Animation ans Ende. */
-    private boolean animationsOff() {
-        return Settings.Global.getFloat(getContext().getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f;
+    static boolean animationsOff(Context c) {
+        return Settings.Global.getFloat(c.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f;
     }
 
     /** Druck wie unter Windows (--press-scale): kurz kleiner, beim Loslassen weich zurueck. */
@@ -542,8 +589,8 @@ final class PlayerControls extends FrameLayout {
         castButton.setTag(v.phase);
         castButton.setImageResource(connecting ? R.drawable.jc_cast_connecting : v.phase == CastView.CONNECTED ? R.drawable.jc_ic_cast_on : R.drawable.jc_ic_cast);
         // Ohne Animationen des Systems laufen die Wellen nicht: das Zeichen steht dann blasser da
-        castButton.setImageAlpha(connecting && animationsOff() ? 0x80 : 0xFF);
-        if (connecting && !animationsOff()) ((android.graphics.drawable.Animatable) castButton.getDrawable()).start();
+        castButton.setImageAlpha(connecting && animationsOff(getContext()) ? 0x80 : 0xFF);
+        if (connecting && !animationsOff(getContext())) ((android.graphics.drawable.Animatable) castButton.getDrawable()).start();
     }
 
     void setNextAvailable(boolean available) {
@@ -641,6 +688,7 @@ final class PlayerControls extends FrameLayout {
         active = on;
         if (!on) {
             seekBar.cancelScrub();
+            if (volume != null) volume.cancelDrag();
             hideNow();
             rewindFeedback.clear();
             forwardFeedback.clear();
@@ -679,6 +727,11 @@ final class PlayerControls extends FrameLayout {
             top.animate().translationY(0f).setDuration(260).setInterpolator(new DecelerateInterpolator(2f)).start();
             bottom.setTranslationY(dp(12));
             bottom.animate().translationY(0f).setDuration(260).setInterpolator(new DecelerateInterpolator(2f)).start();
+            if (volume != null && !volumeOn) { // steht sie schon allein da, bleibt sie, wie sie ist
+                volume.refresh(false);
+                volume.setTranslationY(-dp(10));
+                fadeVolume(true);
+            }
             updatePlayState();
             host.onChromeChanged(true);
             // Fernbedienung (kein Touch-Modus, z. B. Android TV): der Fokus steht gleich auf Abspielen/Pause, damit OK sofort wirkt
@@ -698,6 +751,10 @@ final class PlayerControls extends FrameLayout {
         }).start();
         top.animate().translationY(-dp(10)).setDuration(240).start();
         bottom.animate().translationY(dp(12)).setDuration(240).start();
+        if (volume != null && !volumeHeld) {
+            fadeVolume(false);
+            volume.animate().translationY(-dp(10));
+        }
         updatePlayState();
         host.onChromeChanged(false);
     }
@@ -710,7 +767,54 @@ final class PlayerControls extends FrameLayout {
         chrome.animate().cancel();
         chrome.setAlpha(0f);
         chrome.setVisibility(INVISIBLE);
+        if (volume != null) {
+            handler.removeCallbacks(volumeDone);
+            volumeHeld = false;
+            volumeOn = false;
+            volume.animate().cancel();
+            volume.setAlpha(0f);
+            volume.setVisibility(INVISIBLE);
+        }
         if (was) host.onChromeChanged(false);
+    }
+
+    // ---------- Lautstaerke ----------
+
+    private void fadeVolume(boolean on) {
+        volumeOn = on;
+        volume.animate().cancel();
+        if (on) {
+            volume.setVisibility(VISIBLE);
+            volume.animate().alpha(1f).translationY(0f).setDuration(220).setInterpolator(new DecelerateInterpolator());
+        } else {
+            volume.animate().alpha(0f).setDuration(240).withEndAction(() -> {
+                if (!volumeOn) volume.setVisibility(INVISIBLE);
+            });
+        }
+    }
+
+    private void holdVolume() {
+        handler.removeCallbacks(volumeDone);
+        if (!volume.isDragging()) handler.postDelayed(volumeDone, VOLUME_MS);
+    }
+
+    /**
+     * Lautstaerketaste (lauter, leiser, stumm): stellt die Medien und zeigt die eigene Leiste statt der Anzeige des Systems. Ist die Steuerung aus, erscheint
+     * nur die Leiste. false, wenn es sie hier nicht gibt (Fernseher, feste Lautstaerke) oder der Player nichts annimmt (Laden, "Naechste Folge"): dann
+     * gehoert die Taste dem System.
+     */
+    boolean volumeKey(int keyCode, int repeat) {
+        if (!active || volume == null) return false;
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_MUTE && repeat > 0) return true;
+        volumeHeld = true;
+        if (!volumeOn) {
+            volume.refresh(false);
+            volume.setTranslationY(0f); // ohne Steuerung blendet sie an ihrem Platz ein
+            fadeVolume(true);
+        }
+        volume.step(keyCode);
+        holdVolume();
+        return true;
     }
 
     void toggle() {
@@ -735,7 +839,8 @@ final class PlayerControls extends FrameLayout {
     }
 
     private boolean canAutoHide() {
-        return shown && active && !held && !talkback && !seekBar.isScrubbing() && player != null && !paused(player) && player.getPlaybackState() != Player.STATE_ENDED;
+        return shown && active && !held && !talkback && !seekBar.isScrubbing() && (volume == null || !volume.isDragging()) && player != null && !paused(player)
+            && player.getPlaybackState() != Player.STATE_ENDED;
     }
 
     // ---------- Spulen per Doppeltippen ----------
@@ -770,8 +875,9 @@ final class PlayerControls extends FrameLayout {
 
     @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
-        // Ausgeblendet (auch waehrend des Ausblendens) bekommt kein Knopf den Druck: Tippen blendet ein, Doppeltippen spult
-        if (!shown) return true;
+        // Ausgeblendet (auch waehrend des Ausblendens) bekommt kein Knopf den Druck: Tippen blendet ein, Doppeltippen spult. Nur die Lautstaerke, die nach einer
+        // Taste allein steht, laesst sich ziehen.
+        if (!shown) return !(volumeOn && ev.getX() >= volume.getLeft() && ev.getX() < volume.getRight() && ev.getY() >= volume.getTop() && ev.getY() < volume.getBottom());
         // Eingeblendet: ein Wisch nach unten, der auf einem Knopf beginnt, gehoert dem Wisch (wie bei Apple); der Knopf bekommt dann CANCEL
         return trackPull(ev);
     }
@@ -945,6 +1051,12 @@ final class PlayerControls extends FrameLayout {
         int count = 0;
         for (int i = 0; i < cluster.getChildCount(); i++) if (cluster.getChildAt(i).getVisibility() != GONE) count++;
         int free = MeasureSpec.getSize(widthSpec) - top.getPaddingLeft() - top.getPaddingRight() - dp(BAR_DP + 14 + 72 + 12 + 8);
+        // Die Lautstaerke gibt zuerst nach: ihre Bahn wird kuerzer, bevor die Knoepfe zusammenruecken oder vom Titel fast nichts bleibt
+        if (volume != null) {
+            int slot = Math.max(dp(VolumeBar.MIN_WIDTH_DP), Math.min(dp(VolumeBar.WIDTH_DP), free - dp(10 + TITLE_EXTRA_DP) - count * dp(TOUCH_DP)));
+            volumeSlot.getLayoutParams().width = slot;
+            free -= slot + dp(10);
+        }
         int width = Math.max(dp(34), Math.min(dp(TOUCH_DP), free / Math.max(1, count)));
         int side = (width - dp(24)) / 2; // das Zeichen selbst bleibt 24 gross
         for (int i = 0; i < cluster.getChildCount(); i++) {
@@ -954,6 +1066,19 @@ final class PlayerControls extends FrameLayout {
             b.setPadding(side, dp(12), side, dp(12));
         }
         super.onMeasure(widthSpec, heightSpec);
+    }
+
+    /** Die Lautstaerke liegt genau auf ihrem Platz in der Leiste oben. */
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        if (volume == null) return;
+        int x = this.top.getLeft() + volumeSlot.getLeft();
+        int y = this.top.getTop() + volumeSlot.getTop();
+        int w = volumeSlot.getWidth();
+        int h = volumeSlot.getHeight();
+        volume.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY));
+        volume.layout(x, y, x + w, y + h);
     }
 
     /** Abstaende fuer Kerbe und Systemleisten. */

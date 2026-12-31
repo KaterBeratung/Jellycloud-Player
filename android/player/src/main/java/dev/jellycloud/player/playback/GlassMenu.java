@@ -113,7 +113,8 @@ final class GlassMenu extends FrameLayout {
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) card.getLayoutParams();
         lp.topMargin = top;
         lp.rightMargin = end;
-        lp.width = Math.min(dp(320), Math.max(dp(220), parent.getWidth() - 2 * end));
+        // links bleibt nur ein schmaler Rand: rechts steht die Karte buendig mit der Kapsel, daneben die Lautstaerke
+        lp.width = Math.min(dp(320), Math.max(dp(220), parent.getWidth() - end - dp(12)));
         card.setLayoutParams(lp);
         // Hoehe der Liste begrenzen: die Karte endet ueber dem unteren Rand, der Rest scrollt
         ScrollView scroll = (ScrollView) list.getParent();

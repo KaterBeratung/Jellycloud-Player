@@ -34,6 +34,10 @@ final class PlayerTexts {
     final String speed;
     final String normal;
     final String timeline;
+    /** Lautstaerke oben rechts und ihr Knopf (VolumeBar). */
+    final String volume;
+    final String mute;
+    final String unmute;
     final String parts;
     final String version;
     /** Name der Mitteilungskategorie fuer „Laeuft gerade“ (Einstellungen des Systems). */
@@ -80,6 +84,9 @@ final class PlayerTexts {
         speed = de ? "Tempo" : "Speed";
         normal = de ? "Normal" : "Normal";
         timeline = de ? "Zeitleiste" : "Timeline";
+        volume = de ? "Lautstärke" : "Volume";
+        mute = de ? "Stumm schalten" : "Mute";
+        unmute = de ? "Ton einschalten" : "Unmute";
         parts = de ? "Teile" : "Parts";
         version = "Version";
         playback = de ? "Wiedergabe" : "Playback";

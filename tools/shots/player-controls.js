@@ -84,7 +84,7 @@ module.exports = async (ctx) => {
   const onWhite = await ev(`['.pop', '.info', '.errcard', '.flash', '.skip', '.pv-time', '.cluster', '.winctl', '.round'].map((s) => {
     const there = document.querySelector(s);
     const box = there ?? Object.assign(document.querySelector('#ui').appendChild(document.createElement('div')), { className: s.slice(1), hidden: true });
-    const [r, g, b, a = 1] = getComputedStyle(box).backgroundColor.match(/[\\d.]+/g).map(Number);
+    const [r, g, b, a = 1] = getComputedStyle(box, s === '.cluster' ? '::before' : null).backgroundColor.match(/[\\d.]+/g).map(Number); // die Kapseln tragen ihr Glas als eigene Schicht
     if (!there) box.remove(); // nur zum Messen
     const lin = (v) => ((v = (v * a + 255 * (1 - a)) / 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
     const contrast = 1.05 / (0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) + 0.05);

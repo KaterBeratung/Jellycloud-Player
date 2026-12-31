@@ -1910,8 +1910,26 @@ public class PlayerActivity extends AppCompatActivity {
     /** Tasten: Zurueck schliesst zuerst ein offenes Menue (onBack), Medientasten und Pfeile gehen an die Steuerung, auf "Naechste Folge" nur die Leertaste. */
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        if (controls != null && !finishing && volumeKey(e)) return true;
         if (controls != null && !finishing && !loading && !menu.isOpen() && (countdownOn ? spaceOnUpnext(e) : controls.handleKey(e))) return true;
         return super.dispatchKeyEvent(e);
+    }
+
+    /** Der laufende Druck einer Lautstaerketaste gehoert der eigenen Leiste, auch sein Loslassen. */
+    private boolean volumeTaken;
+
+    /**
+     * Lautstaerketasten: die eigene Leiste statt der Anzeige des Systems (Apple 151.260). Waehrend der Uebertragung auf ein anderes Geraet und wenn die
+     * Steuerung sie nicht nimmt (PlayerControls.volumeKey), bleiben sie beim System.
+     */
+    private boolean volumeKey(KeyEvent e) {
+        int code = e.getKeyCode();
+        if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN && code != KeyEvent.KEYCODE_VOLUME_MUTE) return false;
+        if (e.getAction() == KeyEvent.ACTION_DOWN) {
+            CastView cast = host == null ? null : host.castView();
+            volumeTaken = (cast == null || cast.phase != CastView.CONNECTED) && controls.volumeKey(code, e.getRepeatCount());
+        }
+        return volumeTaken;
     }
 
     /**

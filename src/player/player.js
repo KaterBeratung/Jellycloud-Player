@@ -86,6 +86,8 @@ let uiVisible = true;
 let hideTimer = null;
 let hoverBar = false;
 let dragging = false;
+let volumeDrag = false; // der Zeiger zieht am Lautstaerkeregler
+let volumeTimer = null;
 let infoOpen = false;
 let popup = null;
 let remainingMode = false;
@@ -133,9 +135,38 @@ function setVolume(to) {
   choose('volume', value, { type: 'volume', value });
 }
 const stepVolume = (by) => {
+  showVolume();
   setVolume((S.volume ?? 100) + by);
-  showFlash(tr('volumeNow', { v: S.volume }));
+  sayVolume(tr('volumeNow', { v: S.volume }));
 };
+function toggleMuteByKey() {
+  showVolume();
+  setMute(!S.mute);
+  sayVolume(tr(S.mute ? 'muted' : 'unmuted'));
+}
+/** Zu sehen ist nur die Leiste, Bildschirmleser bekommen den Stand in Worten. */
+const sayVolume = (text) => {
+  volSaid.textContent = text;
+};
+
+// Lautstaerke mit Tasten und Mausrad (wie Apple Music und Apple TV, Apple 151.260): die Leiste am Lautsprecher klappt von selbst auf und zeigt den Stand, 3 s
+// nach der letzten Aenderung klappt sie wieder zu. Ist die Bedienung ausgeblendet, erscheint nur sie an ihrem Platz (Klasse vol-only); blendet die Bedienung aus,
+// waehrend sie noch steht, bleibt sie allein. Nicht beim Laden und nicht ueber "Naechste Folge".
+const VOLUME_HOLD_MS = 3000;
+function showVolume() {
+  if (S.phase !== 'playing' || closing || bar.inert) return;
+  clearTimeout(volumeTimer);
+  root.classList.add('vol-shown');
+  root.classList.toggle('vol-only', !uiVisible);
+  volumeTimer = setTimeout(() => !volumeDrag && hideVolume(), VOLUME_HOLD_MS);
+}
+function hideVolume() {
+  if (!root.classList.contains('vol-shown')) return;
+  clearTimeout(volumeTimer);
+  root.classList.remove('vol-shown');
+  // Erst wenn die Leiste ausgeblendet ist, gehoeren die uebrigen Teile wieder dazu: sonst schienen sie beim Ausblenden kurz auf
+  volumeTimer = setTimeout(() => root.classList.remove('vol-only'), 400);
+}
 
 // ---------- Aufbau ----------
 const root = document.getElementById('ui');
@@ -279,6 +310,16 @@ nextBtn.hidden = true;
 const volBtn = mkBtn('volume', tr('mute'), () => setMute(!S.mute));
 const volInput = h('input', { type: 'range', min: 0, max: 130, step: 1, value: 100, 'aria-label': tr('volume'), oninput: () => setVolume(+volInput.value) });
 const vol = h('div', { class: 'vol' }, volBtn, h('div', { class: 'vol-slider' }, volInput));
+const volSaid = h('div', { class: 'sr-only', role: 'status' });
+// Solange gezogen wird, folgt die Fuellung dem Zeiger und die Leiste bleibt stehen; die Frist beginnt mit dem Loslassen neu
+volInput.addEventListener('pointerdown', () => (volumeDrag = true));
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  volInput.addEventListener(type, () => {
+    if (!volumeDrag) return;
+    volumeDrag = false;
+    if (root.classList.contains('vol-shown')) showVolume();
+  });
+}
 const tracksBtn = mkBtn('subtitles', tr('tracks'), (e) => togglePopup('tracks', e.currentTarget));
 const chapBtn = mkBtn('list', tr('chapters'), (e) => togglePopup('chapters', e.currentTarget));
 chapBtn.disabled = true;
@@ -295,7 +336,7 @@ const infoBtn = mkBtn('info', tr('info'), () => toggleInfo());
 const castBtn = mkBtn('gcast', tr('cast'), (e) => togglePopup('cast', e.currentTarget));
 const fsBtn = mkBtn('fullscreen', tr('fullscreen'), () => send({ type: 'fullscreen' }));
 // Zwei Glas-Kapseln statt loser Knoepfe (wie die Steuerelement-Gruppen in iOS 26)
-const ctrls = h('div', { class: 'ctrls' }, h('div', { class: 'cluster' }, playBtn, rewBtn, fwdBtn, nextBtn, vol), h('div', { class: 'sp' }), h('div', { class: 'cluster' }, tracksBtn, qualityBtn, epsBtn, partsBtn, chapBtn, speedBtn, infoBtn, castBtn, fsBtn));
+const ctrls = h('div', { class: 'ctrls' }, h('div', { class: 'cluster transport' }, playBtn, rewBtn, fwdBtn, nextBtn, vol), h('div', { class: 'sp' }), h('div', { class: 'cluster' }, tracksBtn, qualityBtn, epsBtn, partsBtn, chapBtn, speedBtn, infoBtn, castBtn, fsBtn));
 const bar = h('div', { class: 'bar' }, h('div', { class: 'seekrow' }, tCur, seek, tEnd), ctrls);
 // Vor dem ersten Eintrag (Klasse pre): das Fenster steht schon, der Hauptprozess plant noch und hat Titel, Laufzeit und Knoepfe nicht gemeldet. Bis dahin
 // stehen nur der Kopf mit "Zurueck" und der Ladekreis; die Leiste blendet erst ein, wenn sie ihre endgueltige Form hat, und nimmt vorher auch keinen Fokus
@@ -307,6 +348,7 @@ const locked = () => root.matches('.pre, .failed') || !!S.upnext?.loading;
 function paintInert() {
   bar.inert = locked() || !upnext.hidden;
   backBtn.inert = titles.inert = !upnext.hidden;
+  if (bar.inert) hideVolume();
 }
 paintInert();
 
@@ -317,7 +359,7 @@ const errCard = h('div', { class: 'errcard', role: 'alertdialog', 'aria-labelled
 const pauseCard = h('div', { class: 'pause-card' });
 const pauseLayer = h('section', { class: 'pause', hidden: true, 'aria-hidden': 'true', 'aria-label': tr('pauseTag') }, pauseCard);
 
-root.append(pauseLayer, top, center, flash, floaters, infoPanel, bar, upnext, errCard);
+root.append(pauseLayer, top, center, flash, floaters, infoPanel, bar, upnext, errCard, volSaid);
 
 // ---------- Hilfsfunktionen ----------
 const clock = (sec) => {
@@ -354,6 +396,7 @@ function doPulse(name) {
 function setUi(on) {
   if (uiVisible === on) return;
   uiVisible = on;
+  root.classList.toggle('vol-only', !on && root.classList.contains('vol-shown'));
   root.classList.toggle('ui-on', on);
   document.body.classList.toggle('idle', !on);
   if (on) {
@@ -567,8 +610,37 @@ function paintVolume() {
   const v = S.mute ? 0 : S.volume ?? 100;
   volBtn.replaceChildren(icon(v === 0 ? 'volume-mute' : v < 50 ? 'volume-low' : 'volume', 24));
   relabel(volBtn, tr(S.mute ? 'unmute' : 'mute'));
-  volInput.value = S.volume ?? 100;
-  volInput.style.setProperty('--fill', `${((S.volume ?? 100) / 130) * 100}%`);
+  level.to = v;
+  // Gleiten sieht man nur an der Leiste, die eine Taste geholt hat; beim Ziehen und bei "Bewegung reduzieren" springt der Stand
+  if (volumeDrag || reducedMotion() || !root.classList.contains('vol-shown')) {
+    level.now = v;
+    level.speed = 0;
+    paintLevel();
+  }
+}
+
+// Der Stand gleitet wie bei Apple Music: kritisch gedaempfte Feder ohne Ueberschwingen, Antwortzeit 0,29 s. Ein neuer Schritt uebernimmt Ort und Tempo.
+const VOLUME_SPRING = (2 * Math.PI) / 0.29;
+const level = { now: 100, speed: 0, to: 100, at: 0 };
+function paintLevel() {
+  volInput.value = level.now;
+  volInput.style.setProperty('--fill', `${(level.now / 130) * 100}%`);
+}
+/** Ein Bild weiter (frame), nach der genauen Loesung der Feder: unabhaengig davon, wie lang das Bild dauerte. */
+function glideVolume(at) {
+  const t = Math.max(0, at - level.at) / 1000;
+  level.at = at;
+  if (level.now === level.to) return;
+  const gap = level.now - level.to;
+  const c = level.speed + VOLUME_SPRING * gap;
+  const decay = Math.exp(-VOLUME_SPRING * t);
+  level.now = level.to + (gap + c * t) * decay;
+  level.speed = (level.speed - VOLUME_SPRING * c * t) * decay;
+  if (Math.abs(level.now - level.to) < 0.2 && Math.abs(level.speed) < 2) {
+    level.now = level.to;
+    level.speed = 0;
+  }
+  paintLevel();
 }
 
 /** "Intro ueberspringen" und der Knopf "Naechste Folge" in der Leiste; die Regeln stehen im Hauptprozess (src/shared/player-rules.js). */
@@ -1333,7 +1405,8 @@ function moveInPopup(e) {
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key;
-  wake();
+  // Lauter, leiser und stumm holen nur die Lautstaerkeleiste, nicht die Bedienung; bei einem offenen Menue sind die Pfeile dessen Tasten
+  if (popup || !/^(ArrowUp|ArrowDown|m|M)$/.test(k)) wake();
   if (moveInPopup(e)) return;
   // Mit der Tastatur auf einem Knopf: die Leertaste drueckt ihn. "Abspielen" am Bildschirm "Naechste Folge" bekommt den Fokus von selbst: dort haelt sie an und
   // spielt weiter wie sonst (bis 1.2.129 begann sie die naechste Folge), die Eingabetaste drueckt den Knopf
@@ -1379,8 +1452,7 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'm':
     case 'M':
-      setMute(!S.mute);
-      showFlash(tr(S.mute ? 'muted' : 'unmuted'));
+      toggleMuteByKey();
       break;
     case 'f':
     case 'F': // F11 nimmt der Hauptprozess entgegen
@@ -1512,6 +1584,7 @@ function apply(patch) {
   if (infoOpen && keys.some((k) => ['stats', 'video', 'media', 'method', 'mpv', 'audioOut', 'audioCfg'].includes(k))) paintInfo();
   if (keys.includes('tracks')) refreshPopup('tracks');
   if (keys.includes('phase') && S.phase === 'playing') wake();
+  if (keys.includes('phase') && S.phase !== 'playing') hideVolume(); // beim Laden des naechsten Titels steht keine Lautstaerke
   paintTimes();
 }
 
@@ -1522,6 +1595,7 @@ function frame() {
   if (S.phase === 'playing' && !S.paused && !S.buffering && !dragging) shown.position = Math.min(S.duration || Infinity, shown.position + ((now - shown.at) / 1000) * (S.speed ?? 1));
   shown.at = now; // auch im Stand: sonst spraenge die Leiste danach um die Wartezeit voraus
   if (uiVisible) paintBar();
+  glideVolume(now);
   paintCountdowns();
   const sec = Math.floor(shown.position);
   if (frame.sec !== sec) {
