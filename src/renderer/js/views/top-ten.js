@@ -71,7 +71,9 @@ function glowCanvas(rank, m, aura, w, hgt) {
   c.style.setProperty('left', `${-m.bleed}px`);
   c.style.setProperty('top', `${-m.bleed}px`);
   c.setAttribute('aria-hidden', 'true');
-  const g = c.getContext('2d');
+  // willReadFrequently: das Bild liegt im Arbeitsspeicher und wird wie jedes Bild in die Seite gezeichnet. Ein Canvas der Grafikkarte bekaeme eine eigene
+  // Grafik-Ebene, und mit ihm jede Ziffer darueber: je Karte zwei, beim Scrollen jedes Mal neu zusammengesetzt (bis 1.2.146, ruckelte auf eingebauter Grafik)
+  const g = c.getContext('2d', { willReadFrequently: true });
   if (!g) return c;
   const key = [rank, m.size, m.posterH, m.bleed, c.width, c.height, dpr, aura.tone, aura.toneEnd, aura.glow].join('|');
   const known = glowMemory.get(key);

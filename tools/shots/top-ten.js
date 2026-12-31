@@ -154,12 +154,18 @@ module.exports = async (ctx) => {
   const glowFirst = await ctx.run(`(() => { const cs = [...document.querySelectorAll('.home .top10-row .t10-glow')]; const c = document.querySelector('${CARD} .t10-glow'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let a = 0; for (let i = 3; i < d.length; i += 4) a += d[i]; return { kinds: cs.map((x) => x.dataset.glow), alpha: a }; })()`);
   check('Schein der Ziffern: jeder Rang einmal weichgezeichnet, gleiche Raenge (zweite Reihe) kopiert', glowFirst.kinds.filter((k) => k === 'drawn').length <= 10 && glowFirst.kinds.every((k) => k === 'drawn' || k === 'copied') && glowFirst.alpha > 0, JSON.stringify(glowFirst.kinds));
   const parts = `(() => { const c = document.querySelector('${CARD}'); const r = (s) => { const b = c.querySelector(s).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map((v) => Math.round(v * 10) / 10).join(','); }; const t = getComputedStyle(c.querySelector('.thumb')); const sh = getComputedStyle(c.querySelector('.t10-shade')); return { numeral: r('.t10-numeral-box'), meta: r('.meta'), shade: r('.t10-shade'), halo: r('.t10-halo'), thumb: t.transform, thumbScale: t.scale, shadeScale: sh.scale, shadeTransform: sh.transform, aura: getComputedStyle(c.querySelector('.t10-aura')).opacity }; })()`;
+  // Keine Grafik-Ebene auf Vorrat (bis 1.2.146 auf der Startseite rund 80, auf eingebauter Grafik ruckelte das Scrollen): kein Weichzeichner an unsichtbaren
+  // Abspielknoepfen und Pfeilen, der Schein der Ziffern liegt im Arbeitsspeicher (ein Canvas der Grafikkarte waere eine eigene Ebene)
+  const idle = await ctx.run(`(() => { const of = (s) => [...document.querySelectorAll(s)].map((x) => getComputedStyle(x).backdropFilter); const fab = of('.home .play-fab'); const arrow = of('.home .row-body .arrow'); return { fab: fab.length, arrow: arrow.length, blur: [...fab, ...arrow].filter((v) => v !== 'none').length, gpu: [...document.querySelectorAll('.home .t10-glow')].filter((c) => c.getContext('2d').getContextAttributes().willReadFrequently !== true).length }; })()`);
+  check('Ohne Zeiger: kein Abspielknopf und kein Pfeil zeichnet weich, der Schein der Ziffern ist kein Canvas der Grafikkarte', idle.fab > 0 && idle.arrow > 0 && idle.blur === 0 && idle.gpu === 0, JSON.stringify(idle));
   const wc = ctx.win.webContents;
   const pt = await ctx.run(`(() => { const r = document.querySelector('${CARD} .thumb').getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height * 0.2)]; })()`);
   const before = await ctx.run(parts);
   wc.sendInputEvent({ type: 'mouseMove', x: pt[0], y: pt[1] });
   await ctx.wait(500);
   const hover = await ctx.run(parts);
+  const shown = await ctx.run(`(() => { const b = (s) => getComputedStyle(document.querySelector(s)).backdropFilter; return { fab: b('${CARD} .play-fab'), arrow: b('.home .top10-row[data-kind=movies] .arrow.right') }; })()`);
+  check('Mit dem Zeiger auf der Karte zeichnen ihr Abspielknopf und der Pfeil der Reihe weich', shown.fab.startsWith('blur(') && shown.arrow.startsWith('blur('), JSON.stringify(shown));
   check('Zeiger auf der Karte: nur das Plakat hebt sich; Ziffer, Schatten, Lichtschein und Titel bleiben stehen, Rand und Schein leuchten voll', hover.thumb !== 'none' && hover.numeral === before.numeral && hover.meta === before.meta && hover.shade === before.shade && hover.halo === before.halo && hover.aura === '1', JSON.stringify({ before, hover }));
   await ctx.capture(path.join(out, 'TT-03-zeiger.png'));
   wc.sendInputEvent({ type: 'mouseDown', x: pt[0], y: pt[1], button: 'left', clickCount: 1 });

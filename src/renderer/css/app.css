@@ -1161,8 +1161,12 @@ html:not([data-compact='on']) .navrow:has(.gcast-btn):has(.now-playing) > .grow 
 .card .l1 { font-weight: 600; letter-spacing: -0.005em; }
 
 /* Abspielknopf auf Karten und Episoden: neutrales Glas wie bei Apple, die Akzentfarbe bleibt Buttons, Fortschritt und Markierungen vorbehalten */
-.play-fab { width: 56px; height: 56px; margin: -28px 0 0 -28px; color: #fff; background: rgb(18 18 22 / 0.4); border: 1px solid rgb(255 255 255 / 0.38); backdrop-filter: blur(24px) saturate(1.2); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5), 0 14px 32px -10px rgb(0 0 0 / 0.65); }
+.play-fab { width: 56px; height: 56px; margin: -28px 0 0 -28px; color: #fff; background: rgb(18 18 22 / 0.4); border: 1px solid rgb(255 255 255 / 0.38); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5), 0 14px 32px -10px rgb(0 0 0 / 0.65); }
 .play-fab:hover { background: rgb(18 18 22 / 0.58); }
+/* Weichzeichner nur, solange der Knopf zu sehen ist: auch unsichtbar (opacity 0) bekam jeder eine eigene Grafik-Ebene, auf der Startseite Dutzende (bis 1.2.146;
+   auf eingebauter Grafik ruckelte dabei das Scrollen). Beim Ausblenden bleibt er bis zum Ende stehen (Verzoegerung, --blur-wait) */
+.play-fab { --blur-wait: var(--t-med); transition: opacity var(--t-med), transform var(--t-med) var(--ease), var(--press-tr), backdrop-filter 0s linear var(--blur-wait); }
+:is(.card, .ep):is(:hover, :focus-visible, :has(:focus-visible)) .play-fab { --blur-wait: 0s; backdrop-filter: blur(24px) saturate(1.2); }
 
 /* Reihen: groessere Titel, Titel mit Pfeil fuehrt zur ganzen Bibliothek, mehr Luft */
 :is(.row, .seasons, .info-block, .seerr-seasons, .person-bio) { margin-top: var(--sec-top); }
@@ -1175,7 +1179,9 @@ html:not([data-compact='on']) .navrow:has(.gcast-btn):has(.now-playing) > .grow 
 .scroller { gap: 20px; padding-top: 24px; }
 /* Die Kreise der Besetzung stehen mittig in etwas breiteren Feldern (Namen): der erste schliesst trotzdem mit der Ueberschrift ab */
 .scroller:has(> .person) { padding-left: calc(var(--pad) - 8px); scroll-padding-left: calc(var(--pad) - 8px); }
-.arrow { width: 44px; height: 44px; top: calc(24px + (100% - 122px) / 2 - 22px); background: var(--lg-grad), var(--lg-fill); backdrop-filter: blur(28px) saturate(1.3); }
+/* Weichzeichner auch hier nur, solange der Pfeil zu sehen ist (siehe .play-fab) */
+.arrow { --blur-wait: var(--t-med); width: 44px; height: 44px; top: calc(24px + (100% - 122px) / 2 - 22px); background: var(--lg-grad), var(--lg-fill); transition: opacity var(--t-med), transform var(--t-med) var(--ease), background var(--t-fast), var(--press-tr), backdrop-filter 0s linear var(--blur-wait); }
+.row-body:not(.tabs-body):hover .arrow:not(.off) { --blur-wait: 0s; backdrop-filter: blur(28px) saturate(1.3); }
 .arrow:hover { background: var(--lg-grad), color-mix(in srgb, var(--lg-fill) 60%, rgb(255 255 255 / 0.3)); color: var(--text); }
 .arrow.left { left: max(6px, calc(var(--pad) / 2 - 22px)); }
 .arrow.right { right: max(6px, calc(var(--pad) / 2 - 22px)); }
