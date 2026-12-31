@@ -9,7 +9,7 @@ import { cast, subscribeCast } from './google-cast-state.js';
  * Fernbedienung (Regeln 13 bis 16). Die Kapsel fragt ab (handoff.js) und legt das Ergebnis hier ab; sie und "Laeuft gerade" (now-playing.js) lesen es
  * und zeichnen sich bei jeder Aenderung neu.
  * - streams: was gerade laeuft (src/shared/handoff.js streams), offers: was sich uebernehmen und steuern laesst (eigenes Konto, anderes Geraet, steuerbar,
- *   frisch). Ruht die Abfrage (Suche oder Unterseite vorne, Wiedergabe hier, App im Hintergrund), sind beide leer: nichts Veraltetes bleibt stehen.
+ *   frisch). Ruht die Abfrage (Wiedergabe hier, App im Hintergrund), sind beide leer: nichts Veraltetes bleibt stehen.
  * - Fernbedienung: Pause oder Abspielen je nach gezeigtem Stand (nie PlayPause); waehrend ein Befehl unterwegs ist, nimmt der Knopf keinen zweiten an; nach
  *   Erfolg gilt der erwartete Stand hoechstens 12 s gegen die Abfrage (der Empfaenger meldet ihn erst mit seiner naechsten Fortschrittsmeldung).
  * - Die eigene Uebertragung auf einen Chromecast meldet der Fernseher dem Server als Sitzung eines weiteren Geraets: sie zaehlt hier nicht mit

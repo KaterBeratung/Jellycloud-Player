@@ -3,7 +3,7 @@
 //          uebergangen, Stopp von einem anderen Geraet schliesst wie der eigene Knopf (genaue Stelle), danach Kanal zu und Steuerung abgemeldet
 //  Ziel:   Kapsel auf Start, Filme, Serien und Anfragen ("Laeuft auf <Geraet>", Titel), eine Abfrage alle 5 s fuer alle vier, fremde Konten nie; beim Wechsel
 //          zwischen ihnen steht sie, ohne aus- und wieder einzublenden, verdeckt keinen letzten Eintrag und keinen Hinweis (Wechsel der Adresse); nicht in der
-//          Suche und nicht auf Unterseiten; seit 1.2.32 (Build 98 der Apple-App): Aufklappen zur Steuerkarte ohne Sprung, Fernbedienung Pause/Abspielen (nie
+//          Suche und nicht auf Unterseiten, "Laeuft gerade" oben bleibt dort; seit 1.2.32 (Build 98 der Apple-App): Aufklappen zur Steuerkarte ohne Sprung, Fernbedienung Pause/Abspielen (nie
 //          PlayPause, erwarteter Stand sofort), Escape und Klick daneben klappen zu, "Laeuft gerade" oben mit Blatt (Administrator: fremde Streams nur
 //          ansehen); "Hier fortsetzen" haelt dort an und spielt hier an der gemeldeten Stelle weiter; mehrere Geraete in der Karte; anderer Titel oder nicht
 //          steuerbar: Meldung, nichts startet; Einstellung aus: keine Kapsel
@@ -356,7 +356,7 @@ module.exports = async (ctx) => {
   await ctx.run(`[...document.querySelectorAll('.mdl-actions .btn')].find((b) => b.textContent === 'OK')?.click()`);
   await waitFor(`!document.querySelector('.mdl')`, 3000);
 
-  // Suche und Unterseiten: kein Abfragen, kein Angebot. Lag der Fokus auf der Kapsel, geht er an den Inhalt
+  // Suche und Unterseiten: kein Angebot, aber "Laeuft gerade" bleibt oben (bis 1.2.147 verschwand der Knopf dort). Lag der Fokus auf der Kapsel, geht er an den Inhalt
   await go('#/movies', TABS[0][1]);
   await until(async () => !!(await capsule()), 8000);
   await ctx.run(`document.querySelector('.handoff-btn').focus()`);
@@ -366,7 +366,17 @@ module.exports = async (ctx) => {
     await ctx.wait(400);
     const away0 = polls();
     await ctx.wait(5500);
-    check(`${name} vorne: keine Abfrage, keine Kapsel, kein "Laeuft gerade", kein Platz am Ende`, polls() === away0 && (await capsule()) === null && (await npButton()) === null && !(await ctx.run(`document.documentElement.hasAttribute('data-handoff')`)), `${polls() - away0} Abfragen`);
+    const awayButton = await npButton();
+    check(`${name} vorne: keine Kapsel, kein Platz am Ende`, (await capsule()) === null && !(await ctx.run(`document.documentElement.hasAttribute('data-handoff')`)));
+    check(`...${name}: "Laeuft gerade" bleibt oben, die Abfrage dafuer laeuft weiter`, awayButton?.label === 'Läuft gerade, 1 Stream' && polls() > away0, `${polls() - away0} Abfragen, ${JSON.stringify(awayButton)}`);
+    if (hash === '#/search') {
+      await ctx.capture(path.join(out, 'HO-09-suche.png'));
+      await ctx.run(`document.querySelector('.tool.now-playing')?.click()`);
+      const pause = await waitFor(`!!document.querySelector('.mdl .np-row .np-toggle:not([hidden])')`, 3000);
+      check('...auf der Suche geht das Blatt auf, der eigene Stream laesst sich anhalten', pause);
+      await ctx.run(`[...document.querySelectorAll('.mdl-actions .btn')].find((b) => b.textContent === 'Schließen')?.click()`);
+      await waitFor(`!document.querySelector('.mdl')`, 3000);
+    }
     if (hash.startsWith('#/item')) {
       await ctx.run('history.back()');
       check('...zurueck auf Filme ist sie wieder da', await until(async () => !!(await capsule()), 3000));

@@ -210,11 +210,13 @@ module.exports = async (ctx) => {
   await debug('fault?clear=1');
   await ctx.capture(path.join(out, 'OR-05-plakate-fehlen.png'));
   await down(JELLYFIN, true);
-  await comes('jellyfin', 'unreachable', 8000);
+  // Selbst fragen: "Laeuft gerade" ist im Ausfall eben erst gescheitert und fuehrt darum nicht gleich wieder zu einer Pruefung (connection.js missed)
+  await askQuietly();
+  const gone = await comes('jellyfin', 'unreachable', 8000);
   await down(JELLYFIN, false);
   const pictured = await waitFor(`!document.querySelector('.library .imgbox.failed') && [...document.querySelectorAll('.library .imgbox > img')].slice(0, ${bad}).every((i) => i.classList.contains('loaded') && getComputedStyle(i).display !== 'none')`, 6000);
   await ctx.wait(500);
-  check('Plakate, die ausblieben, erscheinen mit der Rueckkehr; keines der guten laedt noch einmal', bad >= 3 && good >= 1 && pictured && (await ctx.run('window.__again')) === 0, JSON.stringify({ bad, good, pictured, again: await ctx.run('window.__again') }));
+  check('Plakate, die ausblieben, erscheinen mit der Rueckkehr; keines der guten laedt noch einmal', bad >= 3 && good >= 1 && gone && pictured && (await ctx.run('window.__again')) === 0, JSON.stringify({ bad, good, gone, pictured,again: await ctx.run('window.__again') }));
   await ctx.capture(path.join(out, 'OR-06-plakate-da.png'));
 
   // ---------- "Abspielen" im Ausfall: der Start wartet laenger als ein Takt und scheitert ----------

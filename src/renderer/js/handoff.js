@@ -19,9 +19,9 @@ import { castPlaying, subscribeCast } from './google-cast-state.js';
  *   sind ein Knopf zum Film bzw. zur Serie, Apple 116.3), Stelle mit Zeit, ein runder Knopf Pause/Abspielen (steuert das andere Geraet, ohne zu
  *   uebernehmen) und "Hier fortsetzen" (holt die Wiedergabe hierher, klappt zu und zeigt den Kreisel in der Kapsel). Auf- und Zuklappen: bottom-card.js.
  * - Ein Bedienelement ueber dem Inhalt (Glas), kein Teil der Seite: es schiebt nichts; solange es zu sehen ist, bekommt das Ende der Seite Platz.
- * - Abfrage alle 5 s (eine fuer die Angebote und "Laeuft gerade", sessions-feed.js), nur solange eine dieser Seiten vorne ist: nicht im Hintergrund, nicht
- *   waehrend hier gespielt wird, nicht solange der Server nicht antwortet. Die Kapsel erscheint nur mit eingeschalteter Einstellung; "Laeuft gerade" gilt
- *   unabhaengig davon.
+ * - Abfrage alle 5 s (eine fuer die Angebote und "Laeuft gerade", sessions-feed.js), auf jeder Seite (bis 1.2.147 nur auf den vier: dann verschwand "Laeuft
+ *   gerade" oben, sobald man z. B. auf die Suche ging): nicht im Hintergrund, nicht waehrend hier gespielt wird, nicht solange der Server nicht antwortet.
+ *   Die Kapsel erscheint nur auf den vier Seiten und mit eingeschalteter Einstellung; "Laeuft gerade" gilt unabhaengig davon.
  * - Uebertraegt dieses Geraet selbst (google-cast.js), steht dessen Kapsel an dieser Stelle.
  * Regeln und Ablauf: src/shared/handoff.js. Die Rueckseite steuert nur Sitzungen des eigenen Kontos.
  */
@@ -131,7 +131,7 @@ export function handoffOffer() {
   let takeSeq = 0;
   const rows = new Map(); // Sitzung -> Zeile der Karte (bleibt stehen, damit der Fokus nicht verloren geht)
 
-  const allowed = () => active && !destroyed && state.loggedIn && state.activeServerId === profile && document.visibilityState === 'visible' && !playing();
+  const allowed = () => !destroyed && state.loggedIn&& state.activeServerId === profile && document.visibilityState === 'visible' && !playing();
   const enabled = () => state.settings?.player?.showHandoff !== false;
   const offers = () => (enabled() ? feed.offers : []);
 
@@ -280,7 +280,7 @@ export function handoffOffer() {
     publish({ own: feed.own, streams: [], offers: takingOver ? feed.offers : [] });
   }
 
-  /** Abfragen, wenn alles stimmt, sonst nicht (eine ihrer Seiten vorne, App vorne, keine Wiedergabe hier). */
+  /** Abfragen, wenn alles stimmt, sonst nicht (App vorne, keine Wiedergabe hier). */
   const sync = () => (allowed() ? start() : stop());
 
   function fail(result) {
@@ -349,6 +349,7 @@ export function handoffOffer() {
       active = on;
       card.setOpen(false);
       sync();
+      paint(); // die Abfrage laeuft weiter: ob die Kapsel hier steht, entscheidet sich sofort, nicht erst mit der naechsten Antwort
     },
     destroy() {
       destroyed = true;

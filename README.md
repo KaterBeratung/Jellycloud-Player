@@ -804,9 +804,9 @@ er sehen möchte (*Start*, *Filme*, *Serien*, *Anfragen*).
     Abhängigkeit. Grenzen: kein Proxy des Systems und keine Ausnahme für selbst signierte Zertifikate (dann wird die Sitzung nirgends angeboten).
   - *Android* (`mobile/android/.../RemoteChannel.java`, im Player `PlayerActivity`): OkHttp 4.12 (mit Zustimmung des Nutzers, E14).
 - **Ziel (`src/renderer/js/handoff.js`, Regeln in `src/shared/handoff.js`):** seit 1.2.32 (Build 98 der Apple-App, Regel 18) eine Abfrage für die Angebote
-  und „Läuft gerade“: alle 5 s `GET /Sessions?ActiveWithinSeconds=960`, nur solange die erste Seite von *Start*, *Filme*, *Serien* oder *Anfragen* vorne ist
-  (seit 1.2.129; bis dahin nur *Start*), nicht in der Suche, nicht auf den Seiten darunter, nicht im Hintergrund und nicht während hier gespielt wird. Kapsel und
-  Abfrage gibt es einmal je Rahmen (`app.js`), nicht je Seite: beim Wechsel zwischen den vier Reitern bleibt die Kapsel stehen. Der Stand liegt in
+  und „Läuft gerade“: alle 5 s `GET /Sessions?ActiveWithinSeconds=960`, auf jeder Seite, nicht im Hintergrund und nicht während hier gespielt wird. Die
+  Kapsel steht nur auf der ersten Seite von *Start*, *Filme*, *Serien* und *Anfragen* (seit 1.2.129; bis dahin nur *Start*), nicht in der Suche und nicht auf den
+  Seiten darunter. Kapsel und Abfrage gibt es einmal je Rahmen (`app.js`), nicht je Seite: beim Wechsel zwischen den vier Reitern bleibt die Kapsel stehen. Der Stand liegt in
   `src/renderer/js/sessions-feed.js`. Angeboten wird eine Sitzung nur mit allen fünf Bedingungen:
   nicht dieses Gerät, **eigenes Konto**, spielt ein Video, steuerbar, Meldung höchstens 90 s alt; die jüngste zuerst. Die Übernahme selbst liest
   frisch mit `ControllableByUserId` (wie bisher).
@@ -825,7 +825,7 @@ er sehen möchte (*Start*, *Filme*, *Serien*, *Anfragen*).
   Als Empfänger genügen Windows (`player.js remote`) und Android (`PlayerActivity.onRemoteCommand`) schon: Pause und Abspielen werden umgesetzt und
   sofort mit `IsPaused` gemeldet.
 - **„Läuft gerade“ (seit 1.2.32, Regeln 19 bis 21, `src/renderer/js/now-playing.js`):** Knopf in der Navigationskapsel, links neben dem Profil, nur
-  solange etwas läuft und eine der vier Seiten vorne ist; ohne Zahl im Symbol (Bildschirmleser: „Läuft gerade, 2 Streams“), nicht auf dem Fernseher. Das Blatt
+  solange etwas läuft, dann auf jeder Seite (bis 1.2.147 nur auf den vier Seiten der Kapsel); ohne Zahl im Symbol (Bildschirmleser: „Läuft gerade, 2 Streams“), nicht auf dem Fernseher. Das Blatt
   zeigt je Stream Bild, „Name · Programm · Gerät“, Titel, Folge, „Pausiert“ und die Stelle. Einem Administrator nennt der Server alle Konten, anderen nur
   die eigenen; Pause/Abspielen nur bei eigenen, steuerbaren Streams, fremde nur ansehen.
 - **Ablauf der Übernahme:** Eintrag prüfen → Sitzungen frisch lesen → entscheiden → Stopp (`POST /Sessions/<Id>/Playing/Stop`, nur eine eben gelesene
