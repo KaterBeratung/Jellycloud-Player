@@ -860,6 +860,7 @@ kbd { display: inline-block; padding: 3px 9px; border-radius: 7px; background: v
 #glow { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
 #glow i, .glow-preview i, .topbar-page i { position: absolute; left: 0; right: 0; opacity: 0; transition: opacity calc(300ms * var(--dur)) ease-in-out; }
 #glow i.on, .glow-preview i.on, .topbar-page i.on { opacity: 1; }
+:is(#glow, .glow-preview, .topbar-page) i > canvas { display: block; width: 100%; height: 100%; } /* das Licht (glow-light.js) */
 #glow .glow-top, .glow-preview .glow-top, .topbar-page .glow-top { top: 0; }
 #glow .glow-bottom, .glow-preview .glow-bottom { bottom: 0; transform-origin: bottom; }
 /* Startseite: er waechst beim Scrollen mit dem Banner. Eigene Ebene, sonst malte Chromium ihn in jedem Bild neu */

@@ -1,11 +1,13 @@
 // Ambient Glow zeichnen: eine feste Ebene hinter dem Inhalt (scrollt nicht mit) mit je einem Lichtschein vom oberen und unteren Rand.
 // Regeln, Farben und die eine Lesestelle stehen in src/shared/glow.js (window.JCGlow); hier nur, welcher Bereich gerade gilt und wie hoch
 // die Scheine sind. Jede Seite nennt ihren Bereich am eigenen Element (data-glow="home" | "movies" | ...); Seiten ohne Bereich (Detailseite,
-// Player) zeigen keinen. Gezeichnet wird mit CSS-Verlaeufen ohne Unschaerfe und ohne laufende Bewegung; ein Wechsel blendet in 0,3 s.
+// Player) zeigen keinen. Gezeichnet wird ohne Unschaerfe und ohne laufende Bewegung (glow-light.js, ohne WebGL mit CSS-Verlaeufen); ein Wechsel
+// blendet in 0,3 s.
 //
 // Startseite: von unten bis unter die Unterkante des Banners (mindestens 160 px), beim Scrollen mit ihr hinauf bis zur Hoehe der anderen Seiten, von oben
 // erst, wenn kein Banner da ist oder es ganz hinausgescrollt ist; das Banner selbst bleibt, wie es ist (beide liegen nie uebereinander).
 import { state } from './state.js';
+import { drawLight } from './glow-light.js';
 
 const Glow = window.JCGlow;
 let layer = null;
@@ -45,9 +47,9 @@ function paint(el, style, edge) {
     el.classList.remove('on');
     return;
   }
-  el.style.background = c.background;
-  el.style.webkitMaskImage = c.mask;
-  el.style.maskImage = c.mask;
+  const drawn = drawLight(el, style, edge);
+  el.style.background = drawn ? '' : c.background;
+  el.style.maskImage = drawn ? '' : c.mask;
   el.classList.add('on');
 }
 

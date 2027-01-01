@@ -35,10 +35,19 @@ module.exports = async (ctx) => {
     const t = l.querySelector('.glow-top'), b = l.querySelector('.glow-bottom');
     const shown = (e) => e.classList.contains('on') && getComputedStyle(e).opacity !== '0';
     return { scope: l.dataset.scope, top: shown(t), bottom: shown(b), heroVisible: l.classList.contains('hero-visible'), topH: Math.round(t.getBoundingClientRect().height), bottomH: Math.round(b.getBoundingClientRect().height),
-      bg: t.style.background.slice(0, 120), mask: t.style.maskImage.slice(0, 60), filter: getComputedStyle(t).filter + '|' + getComputedStyle(l).filter, backdrop: getComputedStyle(l).backdropFilter,
+      filter: getComputedStyle(t).filter + '|' + getComputedStyle(l).filter, backdrop: getComputedStyle(l).backdropFilter,
       anims: document.getAnimations().filter((a) => a.effect?.target && l.contains(a.effect.target) && a.playState === 'running' && !(a instanceof CSSTransition)).length };
   })()`;
   const layer = () => ctx.run(LAYER);
+  // Das Licht des oberen Scheins (Canvas, glow-light.js): Farbe und Deckkraft an seinem oberen Rand links, in der Mitte und rechts
+  const paint = () =>
+    ctx.run(`(() => {
+      const cv = document.querySelector('#glow .glow-top canvas'); const r = cv.parentElement.getBoundingClientRect();
+      const c = new OffscreenCanvas(cv.width, cv.height).getContext('2d', { willReadFrequently: true }); c.drawImage(cv, 0, 0);
+      const at = (x) => [...c.getImageData(x, 0, 1, 1).data];
+      return { left: at(0), mid: at(cv.width >> 1), right: at(cv.width - 1), sharp: Math.abs(cv.width - r.width * devicePixelRatio) <= 1 && Math.abs(cv.height - r.height * devicePixelRatio) <= 1 };
+    })()`);
+  const is = (px, rgb) => rgb.every((v, i) => Math.abs(px[i] - v) <= 4);
   // Was wirklich zu sehen ist: Bildpunkte am linken Rand (dort liegt nichts ueber dem Schein), oben vom Rand bis unter die Kopfleiste, unten vom Rand
   // bis zur Mitte (dort ist er ueberall zu Ende)
   const TOP_ROWS = [1, 15, 30, 45, 60, 75, 90, 105, 120, 135];
@@ -62,7 +71,8 @@ module.exports = async (ctx) => {
   const login = await layer();
   check('Anmeldung: Bereich Anmeldung, Schein oben und unten', login?.scope === 'signIn' && login.top && login.bottom, JSON.stringify(login));
   check('Anmeldung: keine laufende Aurora mehr, keine Unschaerfe, keine Animation', !(await ctx.run(`!!document.querySelector('.aurora')`)) && login.filter === 'none|none' && login.backdrop === 'none' && login.anims === 0, JSON.stringify({ f: login.filter, a: login.anims }));
-  check('Standard: Verlauf Lila zu Blau als Farben quer, Lichtfleck als Maske', /linear-gradient\(90deg, rgb\(94, 58, 190\), rgb\(38, 78, 190\)\)/.test(login.bg) && /radial-gradient/.test(login.mask), login.bg);
+  const std = await paint();
+  check('Standard: Verlauf Lila zu Blau quer, Lichtfleck in der Mitte am staerksten (0,83 am Rand), in echten Bildpunkten gezeichnet', is(std.left, [94, 58, 190]) && is(std.right, [38, 78, 190]) && Math.abs(std.mid[3] - 212) <= 2 && std.left[3] < 100 && std.sharp, JSON.stringify(std));
   await ctx.capture(path.join(out, 'GL-anmeldung.png'));
 
   await ctx.run(`window.jc.login({url:'http://127.0.0.1:8097', username:'demo', password:'demo'}).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
@@ -129,6 +139,13 @@ module.exports = async (ctx) => {
   // mit sichtbarer Unterkante). Wie die Apple-App (HeaderBackdrop): die Flaeche hinter der Kopfzeile traegt den Schein der Seite
   const moviesLight = await light('GL-filme.png');
   check('Filme: der Schein kommt vom obersten Rand und wird nach unten nur schwaecher', fromTheTop(moviesLight.top), JSON.stringify(moviesLight.top));
+  // Keine Stufenringe: zur Mitte hin wird Blau nur staerker, fein gerundet faellt es dabei trotzdem immer wieder um eins (in glatten Stufen nie, bis 1.2.152)
+  const shot = nativeImage.createFromPath(path.join(out, 'GL-filme.png'));
+  const dots = shot.toBitmap();
+  const row = Math.round((10 * shot.getSize().width) / 1280) * shot.getSize().width;
+  let falls = 0;
+  for (let x = 200; x < 400; x++) if (dots[(row + x + 1) * 4] < dots[(row + x) * 4]) falls++;
+  check('Filme: der Schein ist fein gerundet, nicht in Stufenringen', falls >= 10, `${falls} Wechsel auf 200 Bildpunkten`);
   await ctx.run(`document.querySelector('#view').scrollTop = 200`);
   await waitFor(`document.querySelector('.topbar').classList.contains('scrolled')`, 2000);
   await ctx.wait(600);
@@ -162,20 +179,21 @@ module.exports = async (ctx) => {
   await ctx.wait(300);
   await ctx.run(`document.querySelector('[data-glow-color="teal"]').click()`);
   await ctx.wait(400);
-  const teal = await layer();
-  check('Einzelfarbe Tuerkis: der Schein ist ein elliptischer Verlauf in dieser Farbe, sofort', /radial-gradient/.test(teal.bg) && /20, 140, 142/.test(teal.bg) && teal.mask === 'none', teal.bg);
+  const teal = await paint();
+  check('Einzelfarbe Tuerkis: der ganze Schein in dieser Farbe, sofort', is(teal.left, [20, 140, 142]) && is(teal.right, [20, 140, 142]), JSON.stringify(teal));
   // Verlauf wieder an: die gemerkte Wahl ist wieder da; dann ein anderer Verlauf
   await ctx.run(`${settingRow('Farbverlauf')}.querySelector('button.switch').click()`);
   await ctx.wait(400);
-  check('Verlauf wieder an: Lila zu Blau ist gemerkt geblieben', /94, 58, 190/.test((await layer()).bg));
+  check('Verlauf wieder an: Lila zu Blau ist gemerkt geblieben', is((await paint()).left, [94, 58, 190]));
   await ctx.run(`document.querySelector('[data-glow-gradient="ember"]').click()`);
   await ctx.wait(400);
-  check('Verlauf Rot zu Orange', /176, 40, 56\), rgb\(186, 98, 34/.test((await layer()).bg));
+  const ember = await paint();
+  check('Verlauf Rot zu Orange', is(ember.left, [176, 40, 56]) && is(ember.right, [186, 98, 34]), JSON.stringify(ember));
   // Intensitaet 50 %
   await ctx.run(`(() => { const i = ${settingRow('Intensität')}.querySelector('input[type=range]'); i.value = 50; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await ctx.wait(500);
-  const half = await ctx.run(`document.querySelector('#glow .glow-top').style.maskImage`);
-  check('Intensitaet 50 %: staerkste Stelle 0,425 statt 0,85 (Chromium speichert die Deckkraft in 8 Bit: 0,424)', /, 0\.42[45]\) 0%/.test(half), half.slice(0, 90));
+  const half = await paint();
+  check('Intensitaet 50 %: halbe Deckkraft (in der Mitte des Randes 106 statt 212 von 255)', Math.abs(half.mid[3] - 106) <= 2, JSON.stringify(half.mid));
   // eigener Bereich Suche in Rot, Bereich Startseite aus
   const areaPick = (scope, label) => ctx.run(`[...document.querySelector('[data-glow-scope="${scope}"]').querySelectorAll('.segmented button')].find((b) => b.textContent === ${JSON.stringify(label)})?.click()`);
   await areaPick('search', 'Eigene');
@@ -189,8 +207,8 @@ module.exports = async (ctx) => {
   const saved = ctx.config.settings.glow;
   check('Gespeichert: Verlauf Rot zu Orange, 50 %, Suche eigene Einzelfarbe Rot, Startseite aus', saved.firstHex === '#b02838' && saved.intensity === 50 && saved.areas.search?.own === true && saved.areas.search.color === 'red' && saved.areas.search.gradient === false && saved.areas.home?.enabled === false, JSON.stringify(saved));
   await go('#/search?q=a', `!!document.querySelector('.search')`);
-  const search = await layer();
-  check('Suche zeigt ihre eigene Einstellung (Rot, einfarbig)', /176, 40, 56/.test(search.bg) && search.mask === 'none', search.bg);
+  const search = await paint();
+  check('Suche zeigt ihre eigene Einstellung (Rot, einfarbig)', is(search.left, [176, 40, 56]) && is(search.right, [176, 40, 56]), JSON.stringify(search));
   await go('#/home', `!!document.querySelector('.home .rows .card')`);
   const off = await layer();
   check('Startseite aus: kein Schein', off.scope === 'home' && !off.top && !off.bottom);

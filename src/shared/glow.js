@@ -237,11 +237,14 @@
   function fields(glow, target) { return fieldsOf(normalize(glow), target); }
 
   // ---------- Form des Lichts ----------
+  /** Steilheit des Glockenabfalls und der Anteil der Hoehe, um den der Mittelpunkt eines Scheins ausserhalb seines Randes liegt. */
+  var BELL = 3.4;
+  var SPILL = 0.08;
   /** Anteil der Deckkraft an Stufe index von count Stufen des Glockenabfalls (1 in der Mitte, 0 am Rand). */
   function bellShare(index, count) {
-    var floor = Math.exp(-3.4);
+    var floor = Math.exp(-BELL);
     var t = index / Math.max(count - 1, 1);
-    return (Math.exp(-3.4 * t * t) - floor) / (1 - floor);
+    return (Math.exp(-BELL * t * t) - floor) / (1 - floor);
   }
   /** Die 15 Stufen eines Lichtflecks: [{ alpha, at (0..1) }]. */
   function bellStops(pk) {
@@ -264,7 +267,7 @@
    */
   function css(st, edge) {
     if (!st || !st.enabled) return null;
-    var at = edge === 'bottom' ? '50% 108%' : '50% -8%';
+    var at = '50% ' + Math.round(100 * (edge === 'bottom' ? 1 + SPILL : -SPILL)) + '%';
     var stops = bellStops(peak(st.intensity / 100));
     var shape = function (rgb) {
       return 'radial-gradient(100% 100% at ' + at + ', ' + stops.map(function (s) { return 'rgb(' + rgb.join(' ') + ' / ' + (Math.round(s.alpha * 10000) / 10000) + ') ' + (Math.round(s.at * 10000) / 100) + '%'; }).join(', ') + ')';
@@ -337,6 +340,6 @@
     COLORS: COLORS, COLOR_IDS: COLOR_IDS, GRADIENTS: GRADIENTS, SCOPES: SCOPES,
     defaults: defaults, normalize: normalize, area: area, fields: fields, resolve: resolve, general: general, styleOf: styleOf, set: set,
     isStandard: isStandard, presetColor: presetColor, presetGradient: presetGradient,
-    surface: surface, peak: peak, bellShare: bellShare, bellStops: bellStops, edgeReach: edgeReach, homeReach: homeReach, css: css, hex: hex, normHex: normHex
+    surface: surface, peak: peak, BELL: BELL, SPILL: SPILL, bellShare: bellShare, bellStops: bellStops, edgeReach: edgeReach, homeReach: homeReach, css: css, hex: hex, normHex: normHex
   };
 });
