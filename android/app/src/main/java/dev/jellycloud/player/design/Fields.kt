@@ -2,17 +2,21 @@ package dev.jellycloud.player.design
 
 import dev.jellycloud.player.R
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,12 +39,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-// Eingabefelder im Stil von Android (Material 3, Plan 8 M1): Formularfelder umrandet mit schwebender Beschriftung, das Suchfeld als gefuellte
-// Kapsel wie die Suchleiste des Systems. Tastatur, Autofill, Zwischenablage und TalkBack sind die des Systemfelds.
+// Eingabefelder: die Felder von Android (Material 3) als gefuellte Kapseln, wie die Knoepfe darunter und die Felder unter Windows (bis 1.2.152 waren
+// die Formularfelder die eckigen, leeren Rahmen des Systems). Tastatur, Autofill, Zwischenablage und TalkBack sind die des Systemfelds.
 
 /**
- * Formularfeld: umrandet, `label` steht im Feld und wandert beim Schreiben auf den Rand; `placeholder` erscheint im leeren Feld mit dem Fokus, wenn
- * er mehr sagt als die Beschriftung (etwa ein Beispiel). `invalid`: roter Rand, fuer TalkBack als Fehler gemeldet.
+ * Formularfeld: gefuellte Kapsel mit feinem Rand, mehrzeilig mit runden Ecken. `label` steht im Feld und rueckt beim Schreiben darin nach oben;
+ * `placeholder` erscheint im leeren Feld mit dem Fokus, wenn er mehr sagt als die Beschriftung (etwa ein Beispiel). Mit dem Fokus ein Rand in der
+ * Akzentfarbe; `invalid`: roter Rand, fuer TalkBack als Fehler gemeldet.
  */
 @Composable
 fun CapsuleField(
@@ -62,12 +67,21 @@ fun CapsuleField(
 ) {
     val invalidText = stringResource(R.string.invalid_input)
     val (shown, onShown) = withCaret(value, onValueChange)
-    OutlinedTextField(
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = if (singleLine) CircleShape else RoundedCornerShape(24.dp)
+    val edge = when {
+        invalid -> MaterialTheme.colorScheme.error
+        focused -> LocalTheme.current.accentFg
+        else -> LocalTheme.current.line2
+    }
+    TextField(
         value = shown,
         onValueChange = onShown,
         modifier = modifier
             .fillMaxWidth()
             .endsPrimaryWait()
+            .border(if (focused) 2.dp else 1.dp, edge, shape) // nur der Fokus ist dicker, auch unter mehreren fehlerhaften Feldern
             .semantics {
                 if (contentType != null) this.contentType = contentType
                 if (invalid) error(invalidText)
@@ -86,6 +100,20 @@ fun CapsuleField(
         keyboardActions = keyboardActions,
         singleLine = singleLine,
         minLines = if (singleLine) 1 else 3,
+        shape = shape,
+        colors = fieldColors(),
+        interactionSource = interaction,
+    )
+}
+
+/** Fuellung aller Felder, in jedem Zustand dieselbe und ohne die Linie darunter. */
+@Composable
+private fun fieldColors(): TextFieldColors {
+    val fill = MaterialTheme.colorScheme.surfaceContainerHigh
+    return TextFieldDefaults.colors(
+        focusedContainerColor = fill, unfocusedContainerColor = fill, disabledContainerColor = fill, errorContainerColor = fill,
+        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
+        errorIndicatorColor = Color.Transparent,
     )
 }
 
@@ -101,7 +129,6 @@ fun SearchField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
-    val scheme = MaterialTheme.colorScheme
     val (shown, onShown) = withCaret(value, onValueChange)
     TextField(
         value = shown,
@@ -114,11 +141,7 @@ fun SearchField(
         keyboardActions = keyboardActions,
         singleLine = true,
         shape = CircleShape,
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = scheme.surfaceContainerHigh, unfocusedContainerColor = scheme.surfaceContainerHigh,
-            disabledContainerColor = scheme.surfaceContainerHigh,
-            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
-        ),
+        colors = fieldColors(),
     )
 }
 

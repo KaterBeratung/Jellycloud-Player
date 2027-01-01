@@ -269,8 +269,7 @@ private fun SignInForm(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (tv) 11.dp else 24.dp),
         horizontalAlignment = if (tv) Alignment.Start else Alignment.CenterHorizontally) {
         if (tv) Text(stringResource(R.string.sign_in), style = TvCardTitle, color = theme.text, modifier = Modifier.semantics { heading() })
-        // Jedes Feld bringt oben schon Platz fuer seine Beschriftung mit (8)
-        Column(Modifier.fillMaxWidth().then(rise(3)), verticalArrangement = Arrangement.spacedBy(if (tv) 0.dp else 12.dp)) {
+        Column(Modifier.fillMaxWidth().then(rise(3)), verticalArrangement = Arrangement.spacedBy(if (tv) 8.dp else 12.dp)) {
             CapsuleField(server, onServer, stringResource(R.string.connect_server_hint), modifier = Modifier.focusRequester(serverFocus), label = "Server", invalid = serverRejected,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false),
                 keyboardActions = KeyboardActions(onNext = { userFocus.requestFocus() }))
