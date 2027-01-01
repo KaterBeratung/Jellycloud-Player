@@ -238,6 +238,22 @@ module.exports = async (ctx) => {
   const glowAgain = await ctx.run(`(() => { const cs = [...document.querySelectorAll('.home .top10-row .t10-glow')]; const c = document.querySelector('${CARD} .t10-glow'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let a = 0; for (let i = 3; i < d.length; i += 4) a += d[i]; return { kinds: cs.map((x) => x.dataset.glow), alpha: a }; })()`);
   check('Neu aufgebaute Reihen zeichnen den Schein nicht neu weich: alle kopiert, Bild gleich wie gezeichnet', glowAgain.kinds.length >= 9 && glowAgain.kinds.every((k) => k === 'copied') && glowAgain.alpha === glowFirst.alpha, JSON.stringify({ kinds: glowAgain.kinds, alpha: [glowFirst.alpha, glowAgain.alpha] }));
 
+  // ---------- Regler der Intensitaet: die Startseite im Speicher zeichnet nicht mit, erst beim Zurueckkehren (sonst ruckelte der Regler) ----------
+  const intensity = async (...values) => {
+    await go('#/settings/appearance', `!!document.querySelector('.glow-settings input[type=range]')`);
+    await ctx.run(`(() => { const make = Document.prototype.createElement; window.__canvases = 0; document.createElement = function (tag, o) { if (tag === 'canvas') window.__canvases++; return make.call(this, tag, o); }; })()`);
+    for (const v of values) await ctx.run(`(() => { const r = document.querySelector('.glow-settings input[type=range]'); r.value = ${v}; r.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    const during = await ctx.run(`window.__canvases`);
+    await ctx.wait(900); // gebuendelt gespeichert (saveSoon)
+    await go('#/home', `document.querySelectorAll('.home .top10-row:not(.loading) .t10-card').length >= 9`);
+    await ctx.wait(400);
+    const after = await ctx.run(`(() => { const c = document.querySelector('${CARD} .t10-glow'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let a = 0; for (let i = 3; i < d.length; i += 4) a += d[i]; const made = window.__canvases; delete document.createElement; return { made, alpha: a }; })()`);
+    return { during, ...after };
+  };
+  const dim = await intensity(80, 60, 40);
+  check('Regler verschoben: waehrenddessen zeichnet die Startseite keinen Schein neu, zurueck auf ihr steht der neue (schwaecher)', dim.during === 0 && dim.made > 0 && dim.alpha > 0 && dim.alpha < glowFirst.alpha, JSON.stringify({ ...dim, first: glowFirst.alpha }));
+  await intensity(100);
+
   // ---------- Ambient Glow aus: farbloser Rand, kein Schein ----------
   await ctx.run(`window.jc.setSettings({ glow: { enabled: false } })`);
   await rebuildHome();

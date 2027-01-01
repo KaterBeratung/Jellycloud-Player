@@ -149,7 +149,8 @@ export function aboutPanel(page) {
   const card = h(
     'div',
     { class: 'about-card' },
-    h('div', { class: 'brand-mark lg' }, icon('cloud-logo', 64)),
+    // Am Rechner das App-Symbol wie in Apples "Ueber"-Fenster, aus derselben Datei wie Fenster und Taskleiste; Handy und Browser haben die Datei nicht
+    desktop ? h('img', { class: 'about-icon', src: '../../build/icon.ico', alt: '' }) : h('div', { class: 'brand-mark lg' }, icon('cloud-logo', 64)),
     h('div', null, h('h2', null, 'Jellycloud Player'), [`${t('set.version')} ${state.appVersion}`, ...facts].map((text) => h('p', { class: 'setting-desc' }, text)))
   );
   const outside = (ico, label, open, sub = '') => linkRow({ ico, label, sub, end: 'external', onclick: () => open().catch((e) => toast(e.message, { type: 'error' })) });

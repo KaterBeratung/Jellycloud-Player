@@ -774,6 +774,7 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 .mpv-status.bad { color: #ffb020; }
 .mpv-status .setting-label { color: var(--text); }
 .about-card { display: flex; align-items: center; gap: 18px; padding: 22px; border-bottom: 1px solid var(--line); }
+.about-icon { flex: none; width: 72px; height: 72px; filter: drop-shadow(0 4px 10px rgb(0 0 0 / 0.4)); }
 /* Konto (wie die Apple-App): Zeilen mit Wert, Zeilen, die etwas oeffnen (Profil, Hinzufuegen, Quick Connect) oder ausloesen (Abmelden), Text unter einer Gruppe */
 .info-row { flex-wrap: nowrap; }
 .info-value { min-width: 0; color: var(--muted); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

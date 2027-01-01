@@ -12,15 +12,20 @@ const Glow = window.JCGlow; // Farben von Rand und Schein (src/shared/glow.js: n
 const SVG = 'http://www.w3.org/2000/svg';
 let uid = 0;
 
-/** Die gezeichneten Reihen (schwach gehalten): sie nehmen eine geaenderte Glow-Farbe an, auch wenn die Startseite gerade im Speicher liegt. */
+/**
+ * Die gezeichneten Reihen (schwach gehalten): sie nehmen eine geaenderte Glow-Farbe an. Nur wer gerade zu sehen ist, zeichnet; eine Startseite im Speicher
+ * holt es beim Zurueckkehren nach (route). Sonst zeichnete sie bei jeder Bewegung des Reglers alle Scheine neu, und der Regler ruckelte (bis 1.2.151).
+ */
 const liveRows = new Set();
-document.addEventListener('glow-settings', () => {
+function paintRows() {
   for (const ref of liveRows) {
     const el = ref.deref();
     if (!el) liveRows.delete(ref);
-    else el._paintAura?.();
+    else if (el.isConnected) el._paintAura();
   }
-});
+}
+document.addEventListener('glow-settings', paintRows);
+document.addEventListener('route', paintRows);
 
 function svg(tag, attrs = {}, ...kids) {
   const el = document.createElementNS(SVG, tag);
