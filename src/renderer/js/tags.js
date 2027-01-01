@@ -75,6 +75,28 @@ function glowImage(kind, sizeName, strength) {
   return value;
 }
 
+// Das Doppel-D: zwei D, die sich ansehen (selbst gezeichnet wie in der Apple-App)
+const DOLBY_MARK = 'M0 0h3c5.5 0 9 4 9 9s-3.5 9-9 9H0zM26 0h-3c-5.5 0-9 4-9 9s3.5 9 9 9h3z';
+
+/**
+ * "Dolby Vision", "Dolby Atmos", "Dolby TrueHD" wie in der Apple-App (Build 149): das Doppel-D in der Farbe der Schrift anstelle des Worts
+ * "Dolby". Vorgelesen wird weiter der volle Name.
+ */
+function dolbyLabel(rest) {
+  const word = document.createElement('span');
+  word.className = 'sr-only';
+  word.textContent = 'Dolby ';
+  const mark = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  mark.setAttribute('viewBox', '0 0 26 18');
+  mark.setAttribute('class', 'dolby');
+  mark.setAttribute('aria-hidden', 'true');
+  mark.append(document.createElementNS('http://www.w3.org/2000/svg', 'path'));
+  mark.firstChild.setAttribute('d', DOLBY_MARK);
+  const label = document.createElement('span');
+  label.append(word, mark, rest);
+  return label;
+}
+
 /**
  * Ein Tag. size: 'compact' (Karten, Banner, Player) | 'regular' (Detailseite); surface: 'image' (ueber Bildern) | 'dark' (Player) | 'page'
  * (auf der Seite, Wiedergabe-Tags dort ruhiger); short: Kurzform ("Atmos", "TrueHD").
@@ -83,7 +105,8 @@ export function mediaTag(tag, { size = 'compact', surface = 'image', short = fal
   const el = document.createElement('span');
   el.className = `tag ${size} on-${surface}${tag.highlighted ? ' hl' : ''}`;
   el.dataset.kind = tag.kind;
-  el.textContent = short ? tag.short : tag.text;
+  const text = short ? tag.short : tag.text;
+  el.append(tag.text.startsWith('Dolby ') ? dolbyLabel(text.replace(/^Dolby /, '')) : text);
   const p = tag.highlighted ? Tags.paint(tag.kind) : null;
   if (p) {
     const e = Tags.emphasis(tag.kind, surface);

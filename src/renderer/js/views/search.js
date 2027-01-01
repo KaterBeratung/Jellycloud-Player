@@ -52,7 +52,10 @@ export function searchView({ query }) {
   const input = h('input', { class: 'search-input', type: 'search', placeholder: t('search.placeholder'), autocomplete: 'off', spellcheck: 'false', 'aria-label': t('nav.search') });
   input.value = query?.get('q') ?? '';
   const results = h('div', { class: 'search-results' });
-  el.append(h('div', { class: 'search-bar' }, icon('search', 22), input), results);
+  const clear = h('button', { class: 'search-clear', type: 'button', title: t('search.clear'), 'aria-label': t('search.clear') }, icon('x', 12));
+  const showClear = () => (clear.hidden = !input.value);
+  showClear();
+  el.append(h('div', { class: 'search-bar' }, icon('search', 19), input, clear), results);
 
   let gen = 0;
   let destroyed = false;
@@ -237,8 +240,16 @@ export function searchView({ query }) {
 
   const debounced = debounce(() => run(), Search.QUIET_MS);
   input.addEventListener('input', () => {
+    showClear();
     paint(); // ohne Treffer gleich "Laden" statt eines Hinweises zum vorigen Text
     debounced();
+  });
+  clear.addEventListener('click', () => {
+    input.value = '';
+    showClear();
+    input.focus();
+    debounced.cancel();
+    run();
   });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {

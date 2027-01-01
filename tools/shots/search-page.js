@@ -66,6 +66,24 @@ module.exports = async (ctx) => {
   await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))`);
   const byKeys = await waitFor(`document.activeElement === document.querySelector('.search .search-input')`, 2000);
   check('...auch wenn man die leere Suche noch einmal oeffnet, mit dem Reiter und mit Strg+K', again && byKeys, `${again} / ${byKeys}`);
+  // ---------- Suchfeld: Leeren, nichts markierbar ----------
+  const cross = () => ctx.run(`(() => { const b = document.querySelector('.search-clear'); const r = b.getBoundingClientRect(); return { hidden: b.hidden, label: b.getAttribute('aria-label'), w: Math.round(r.width), hit: !b.hidden && !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.search-clear') }; })()`);
+  const emptyCross = await cross();
+  await type('aurora');
+  await waitFor(`!!document.querySelector('.search-group')`, 5000);
+  const fullCross = await cross();
+  check('Kreuz zum Leeren: nur wenn Text im Feld steht, anklickbar, mit Namen', emptyCross.hidden && !fullCross.hidden && fullCross.hit && fullCross.label === 'Suchtext löschen', JSON.stringify([emptyCross, fullCross]));
+  await ctx.capture(path.join(out, 'SP-00-feld.png'));
+  // Ohne Cursor im Feld: dort markiert Strg+A den eigenen Text, und der zaehlte mit
+  await ctx.run(`document.activeElement?.blur()`);
+  ctx.win.webContents.selectAll();
+  await ctx.wait(300);
+  const marked = await ctx.run(`String(getSelection()).length`);
+  const inField = await ctx.run(`(() => { const i = document.querySelector('.search-input'); i.focus(); i.select(); return i.selectionEnd - i.selectionStart; })()`);
+  check('Strg+A markiert keinen Text der Oberflaeche; im Suchfeld laesst sich der eigene Text markieren', marked === 0 && inField === 6, `${marked} / ${inField}`);
+  await ctx.run(`document.querySelector('.search-clear').click()`);
+  await ctx.wait(500);
+  check('Klick auf das Kreuz: Feld leer, Fokus im Feld, der Hinweis ist zurueck', (await ctx.run(`document.querySelector('.search-input').value === '' && document.activeElement === document.querySelector('.search-input') && location.hash === '#/search'`)) && (await status())?.title === 'Wonach suchst du?' && (await cross()).hidden, JSON.stringify(await status()));
   state.log.length = 0;
   await type('a');
   await ctx.wait(60);

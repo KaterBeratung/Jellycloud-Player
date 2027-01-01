@@ -6,6 +6,11 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.ShapeDrawable;
+import android.graphics.drawable.shapes.PathShape;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ImageSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -43,9 +48,21 @@ final class TagRowView extends ViewGroup {
         setVisibility(getChildCount() > 0 ? VISIBLE : GONE);
     }
 
+    /** "Dolby …" traegt statt des Worts das Doppel-D (DolbyMark); der Text bleibt der ganze Name, auch fuer die Vorlesehilfen. */
+    private static CharSequence label(String text, float size, int color) {
+        if (!text.startsWith("Dolby ")) return text;
+        float height = size * 0.72f;
+        float width = height * DolbyMark.WIDTH / DolbyMark.HEIGHT + size * 0.3f; // mit dem Abstand zum Wort
+        ShapeDrawable mark = new ShapeDrawable(new PathShape(DolbyMark.path(height), width, height));
+        mark.getPaint().setColor(color);
+        mark.setBounds(0, 0, Math.round(width), Math.round(height));
+        SpannableString label = new SpannableString(text);
+        label.setSpan(new ImageSpan(mark, ImageSpan.ALIGN_BASELINE), 0, "Dolby ".length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return label;
+    }
+
     private View tag(JSONObject t) {
         TextView v = new TextView(getContext());
-        v.setText(t.optString("text", ""));
         v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
         v.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         v.setIncludeFontPadding(false);
@@ -65,6 +82,7 @@ final class TagRowView extends ViewGroup {
             bg.setColor(0xCC333333); // auf Schwarz wie Weiss 16 %, ueber hellem Bild bleibt die weisse Schrift lesbar
             v.setBackground(bg);
         }
+        v.setText(label(t.optString("text", ""), v.getTextSize(), v.getCurrentTextColor()));
         return v;
     }
 

@@ -158,7 +158,11 @@ body {
   font: 400 14px/1.5 var(--font);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  /* Wie eine native App: Beschriftungen und Texte lassen sich nicht markieren, auch nicht mit Strg+A; nur Eingabefelder (unten) */
+  user-select: none;
 }
+input,
+textarea { user-select: text; }
 /* Zeilenumbruch wie in der Apple-App: auf der letzten Zeile bleibt kein einzelnes Wort uebrig, Titel und mittig gesetzte Texte verteilen sich gleichmaessig auf ihre
    Zeilen. In einem Textfeld bleiben die Zeilen beim Tippen stehen. */
 body { text-wrap-style: pretty; }
@@ -176,7 +180,7 @@ button { font: inherit; color: inherit; }
 /* Alles Anklickbare zeigt die Hand (Buttons tun das von Haus aus nicht, etwa der Neu-laden-Knopf oben rechts); gesperrte Knoepfe nicht. */
 button:not(:disabled), [role='button'], summary, select, a[href] { cursor: pointer; }
 button:disabled { cursor: default; }
-img { display: block; -webkit-user-drag: none; user-select: none; }
+img { display: block; -webkit-user-drag: none; }
 ::selection { background: rgb(var(--accent-rgb) / 0.35); }
 :focus { outline: none; }
 :focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
@@ -366,6 +370,7 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .tag.compact { height: 17px; min-width: 17px; padding: 0 6px; font-size: 9.5px; }
 .tag.regular { height: 22px; min-width: 22px; padding: 0 8px; font-size: 12px; }
 .tag.large { height: 29px; min-width: 29px; padding: 0 12px; font-size: 16px; }
+.tag .dolby { width: 1.04em; height: 0.72em; margin-right: 0.3em; fill: currentColor; } /* steht auf der Grundlinie, so hoch wie die Grossbuchstaben */
 .tag.hl {
   color: var(--ink);
   background:
@@ -400,8 +405,8 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
    schon vorbei (steht sofort da, siehe settleCards) */
 .card.grid-rise { animation-delay: calc(var(--row, 0) * 50ms); }
 .card.grid-still { animation-delay: -10s; }
-/* Langes Druecken oeffnet das Kontextmenue: keine Textauswahl und kein Menue des Systems darueber */
-.card, .ep { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* Langes Druecken oeffnet das Kontextmenue: kein Menue des Systems darueber */
+.card, .ep { -webkit-touch-callout: none; }
 .card .thumb { position: relative; aspect-ratio: 2 / 3; border-radius: var(--radius); overflow: hidden; background: var(--surface); }
 .card.landscape .thumb { aspect-ratio: 16 / 9; }
 .card .thumb .imgbox { position: absolute; inset: 0; }
@@ -683,11 +688,15 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 
 /* ---------- Suche ---------- */
 .search { padding-top: calc(var(--topbar-h) + 12px); }
-.search-bar { display: flex; align-items: center; gap: 14px; margin: 0 var(--pad) 22px; padding: 0 20px; height: 62px; border-radius: calc(var(--radius) * 1.6); border: 1px solid var(--line2); color: var(--muted); transition: border-color var(--t-fast), box-shadow var(--t-med), background var(--t-fast); }
-.search-bar:focus-within { border-color: var(--accent); box-shadow: 0 0 0 5px rgb(var(--accent-rgb) / 0.18); background: var(--surface); color: var(--accent-fg, var(--accent)); }
-.search-input { flex: 1; height: 100%; border: 0; background: none; outline: none; color: var(--text); font: 600 20px var(--font-display); }
-.search-input::placeholder { color: rgb(255 255 255 / 0.45); font-weight: 500; }
+/* Suchfeld als ruhige Kapsel in der Mitte (wie die Suche von Apple TV): der Fokus steht beim Oeffnen darin, darum nur eine hellere Kante, kein dicker Ring */
+.search-bar { display: flex; align-items: center; gap: 12px; width: min(680px, 100% - 2 * var(--pad)); height: 48px; margin: 0 auto 26px; padding: 0 7px 0 18px; border-radius: 999px; border: 1px solid var(--line2); color: var(--muted); transition: border-color var(--t-fast), box-shadow var(--t-med), color var(--t-fast); }
+.search-input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; outline: none; color: var(--text); font: 500 16px var(--font); }
+.search-input::placeholder { color: rgb(255 255 255 / 0.45); }
 .search-input::-webkit-search-cancel-button { display: none; }
+/* Leeren: kleiner heller Kreis mit Kreuz, die Flaeche zum Treffen ist groesser als der Kreis */
+.search-clear { flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: none; }
+.search-clear .ico { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: var(--page); background: color-mix(in srgb, var(--text) 55%, transparent); transition: background var(--t-fast); }
+.search-clear:hover .ico { background: color-mix(in srgb, var(--text) 80%, transparent); }
 .search-results { transition: opacity var(--t-med); }
 .search-results.busy { opacity: 0.55; }
 .search-group { margin-top: 18px; }
@@ -1060,6 +1069,7 @@ html.is-starting #play-curtain { cursor: progress; }
 .field { background: linear-gradient(rgb(0 0 0 / 0.14), rgb(255 255 255 / 0.04)), var(--glass2); border-color: var(--lg-edge); box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.28), inset 0 -1px 0 rgb(255 255 255 / 0.1); }
 .field:focus { background: linear-gradient(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.05)), var(--surface); box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.25), 0 0 0 4px rgb(var(--accent-rgb) / 0.25); }
 .search-bar { background: var(--lg-grad), var(--glass2); border-color: var(--lg-edge); box-shadow: inset 0 1px 0 var(--lg-edge-top), var(--lg-lift); }
+.search-bar:focus-within { border-color: rgb(255 255 255 / 0.36); box-shadow: inset 0 1px 0 var(--lg-edge-top), var(--lg-lift), 0 0 0 4px rgb(255 255 255 / 0.07); color: var(--text); }
 
 /* Ecken, Play-Knopf */
 .corner { background: var(--lg-accent); border: 1px solid rgb(255 255 255 / 0.3); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55), 0 6px 14px rgb(0 0 0 / 0.35); }
@@ -1572,7 +1582,7 @@ html[data-compact='on'] :is(.t10-aura, .t10-glow, .t10-halo) { opacity: 1; }
    in splash.js passen: Zoom ab 1950 ms, dunkler Grund blendet 1980 bis 2700 ms aus, Oberflaeche blendet ab 1950 ms ein.
    Der Grund ist immer dunkel, egal welches Theme: so wirkt das Logo wie ein Vorspann, und die Oberflaeche kommt dahinter hervor.
    ========================================================================== */
-#splash { position: fixed; inset: 0; z-index: 400; display: grid; place-items: center; overflow: hidden; color: #fff; cursor: default; user-select: none; background: radial-gradient(ellipse 70% 60% at 50% 46%, #11131f 0%, #09090e 60%, #050507 100%); animation: sp-bg-out calc(720ms * var(--dur)) ease-in calc(1980ms * var(--dur)) forwards; }
+#splash { position: fixed; inset: 0; z-index: 400; display: grid; place-items: center; overflow: hidden; color: #fff; cursor: default; background: radial-gradient(ellipse 70% 60% at 50% 46%, #11131f 0%, #09090e 60%, #050507 100%); animation: sp-bg-out calc(720ms * var(--dur)) ease-in calc(1980ms * var(--dur)) forwards; }
 #splash.skip { animation: sp-skip 260ms ease-out forwards !important; }
 /* Sobald die Oberflaeche einblendet (splash-reveal: Zoom durch das Logo, oder Ueberspringen), gehoeren Klicks ihr: was erscheint, nimmt Eingaben vom ersten
    Bild an (Apple-App Build 147, F2). Bis 1.2.99 lag der Vorspann noch 0,75 s darueber und machte aus jedem Klick nur "Ueberspringen". */
@@ -1971,8 +1981,6 @@ html[data-compact='on'] .grid.wide { grid-template-columns: repeat(auto-fill, mi
 html[data-compact='on'] .grid-chunk { padding: 28px var(--pad); margin: -17px 0; }
 html[data-compact='on'] .grid-chunk:first-child { margin-top: -22px; }
 html[data-compact='on'] .lib-head { gap: 10px; }
-html[data-compact='on'] .search-bar { height: 52px; padding: 0 16px; }
-html[data-compact='on'] .search-input { font-size: 18px; }
 /* Mit dem Finger gibt es kein Zeigen: Hebung, Neigung und Glanz der Karten blieben nach dem Antippen haengen */
 html[data-compact='on'] .card:hover .thumb,
 html[data-compact='on'] .card:focus-visible .thumb { transform: none; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.07), 0 16px 32px -20px rgb(0 0 0 / 0.85); }
