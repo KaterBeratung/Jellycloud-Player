@@ -150,8 +150,8 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
             if (e.type == KeyEventType.KeyDown && e.key in DIRECTION_KEYS) retryLine.userMoved()
             false
         } else Modifier)) { CompositionLocalProvider(LocalPageHeight provides maxHeight) {
-            // Die Seiten werden fuer das Glas der Leiste festgehalten (ab Android 12 weichgezeichnet darin, `Backdrop`)
-            Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
+            // Die Seiten werden fuer das Glas der Reiterleiste festgehalten (ab Android 12 weichgezeichnet darin, `Backdrop`); nicht am Fernseher
+            Box(Modifier.fillMaxSize().then(if (tv) Modifier else Modifier.backdropSource(backdrop))) {
                 StackHost(nav, pageFocus) { entry -> page(entry) }
             }
             if (tv) {
@@ -161,7 +161,7 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
                 HandoffPolling(front = prefs.showHandoff && nav.top.page is Page.Root)
                 // Glaskapsel wie Apple TV: auf der ersten Seite eines Reiters immer da, auf Unterseiten verborgen, bis der Fokus in sie geht
                 // ("nach oben"); Zurueck ist die Taste der Fernbedienung
-                TvTopBar(nav, bar, pageFocus, backdrop, Modifier.align(Alignment.TopCenter),
+                TvTopBar(nav, bar, pageFocus, Modifier.align(Alignment.TopCenter),
                     leading = { CompositionLocalProvider(LocalEntry provides home) { TvHandoffOffer(bar.first) } })
             } else {
                 val offers = rememberHandoffOffers(bottom)

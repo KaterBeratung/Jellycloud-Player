@@ -62,7 +62,11 @@ android {
     }
     buildTypes {
         release {
-            minifyEnabled false
+            // R8 strafft den Code beim Bauen (bis 1.2.150 aus): ohne ihn laeuft Compose spuerbar langsamer, am meisten auf schwachen Fernsehern.
+            // Neue Klassen, die nur ueber ihren Namen gefunden werden, brauchen eine Ausnahme in proguard-rules.pro; die gebaute APK danach
+            // starten (die Tests laufen gegen den ungestrafften Code und merken davon nichts)
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.release
         }
         // Fassung fuer Google Play: wie release, aber ohne Updates in der App (Richtlinie des Play Store: eine App aktualisiert sich nur ueber

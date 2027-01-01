@@ -23,22 +23,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Fill
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import dev.jellycloud.player.core.Accent
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.MediaTags
@@ -54,6 +46,7 @@ import dev.jellycloud.player.design.PlayedMark
 import dev.jellycloud.player.design.cardClick
 import dev.jellycloud.player.design.cardPress
 import dev.jellycloud.player.design.cornerText
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 // Top 10 (Vorlage: TopTenRow.swift und TopTenAura.swift der Apple-App): die Rangziffer traegt das Bild. Sie steht gross hinter dem Plakat, das sie
@@ -62,10 +55,9 @@ import kotlin.math.roundToInt
 // der Unterkante). Schein und Lichtschein reichen nach links hinter das Plakat der Karte davor: die Reihe legt jede Karte unter die vorige (HomeRowView).
 
 /** Fuellung der Ziffer: fast schwarz, deckend (eine Spur heller als Schwarz, damit sie vor dem AMOLED-Grund Koerper hat). */
-private val NumeralFill = Color(0xff060608)
-/** Hoch und schmal geschnitten wie in der Apple-App ("semibold compressed"): die schmale Systemschrift. Ziffer und ihr Schein (`NumeralGlows`) teilen sie. */
+private const val NumeralFill = 0xff060608.toInt()
+/** Hoch und schmal geschnitten wie in der Apple-App ("semibold compressed"): die schmale Systemschrift. Ziffer und ihr Schein (`NumeralImages`) teilen sie. */
 private val NumeralTypeface: android.graphics.Typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
-private val NumeralFont = FontFamily(NumeralTypeface)
 
 private fun rgb(c: Int, alpha: Float = 1f) = Color(Accent.r(c) / 255f, Accent.g(c) / 255f, Accent.b(c) / 255f, alpha)
 private fun argb(c: Int) = android.graphics.Color.rgb(Accent.r(c), Accent.g(c), Accent.b(c))
@@ -114,36 +106,23 @@ fun TopTenCard(rank: Int, item: BaseItem, aura: Rankings.Aura, modifier: Modifie
 }
 
 /**
- * Die gemessene Ziffer je Rang und Groesse, einmal gerechnet und von beiden Reihen und jedem Neuaufbau geteilt (wie Umriss und Bilder der Ziffern in
- * TopTenAura.swift der Apple-App, Build 112). Rand, Schein und Fuellung zeichnen von derselben Messung. Hoechstens zwei Reihen mit je zehn Raengen.
+ * Die Rangziffern als fertige Bilder (Apple: TopTenAuraImages, AuraDrawing): je Rang, Groesse, Dichte und Farben einmal gezeichnet, von beiden Reihen und
+ * jedem Neuaufbau geteilt, danach nur noch gezeigt. Zwei Bilder je Ziffer:
+ * - der Schein an der Kontur, wie bei Apple: die Form der Ziffer im Farbverlauf, gefuellt und um die Weite ihrer Lage nachgezogen, weichgezeichnet, in zwei
+ *   Lagen (weit 0,06 und eng 0,022 der Schriftgroesse). Die Unschaerfe kommt aus `BlurMaskFilter` beim Zeichnen in ein Bild, das geht in Software auf jeder
+ *   Android-Version (auf dem Bildschirm erst ab Android 9). Gerechnet mit einem Bildpunkt je dp: der Schein ist weich, vergroessert gezeigt verliert er nichts.
+ * - die Ziffer selbst (Rand im Verlauf, deckende Fuellung) in der Aufloesung des Bildschirms. Bis 1.2.150 waren das zwei Textzeichnungen je Bild der
+ *   Anzeige; so grosse Zeichen legt Android nicht in seinem Zeichenvorrat ab, sondern zeichnet ihren Umriss jedes Mal neu.
  */
-internal object NumeralLayouts {
-    private val cache = object : LinkedHashMap<String, TextLayoutResult>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TextLayoutResult>?) = size > 2 * Rankings.LIMIT
-    }
-    /** So oft wurde gemessen (Tests). */
-    @Volatile var measured = 0
-        private set
+internal object NumeralImages {
+    /** Ein Bild und seine Lage in Bildpunkten des Bildschirms, vom Anfang der Grundlinie aus (links und oben negativ). */
+    class Picture(val image: ImageBitmap, val left: Int, val top: Int, val width: Int, val height: Int)
 
-    fun get(key: String, measure: () -> TextLayoutResult): TextLayoutResult = synchronized(cache) {
-        cache[key] ?: measure().also { cache[key] = it; measured++ }
-    }
-}
+    /** Schein (keiner, wenn die Farbwahl ihn ausschaltet) und Ziffer. */
+    class Art(val glow: Picture?, val face: Picture)
 
-/**
- * Schein an der Kontur der Ziffern als fertige Bilder (Apple: TopTenAuraImages, AuraDrawing): je Rang, Groesse, Dichte und Farben einmal gerechnet und von
- * beiden Reihen geteilt, danach nur noch gezeigt. Gezeichnet wie bei Apple: die Form der Ziffer im Farbverlauf, gefuellt und um die Weite ihrer Lage
- * nachgezogen, weichgezeichnet, in zwei Lagen (weit 0,06 und eng 0,022 der Schriftgroesse). Bis 1.2.57 standen dafuer drei immer breitere Raender ohne
- * Unschaerfe um die Ziffer: harte Stufen statt eines Scheins (W3, "der Glow um die Zahlen"). Die Unschaerfe kommt aus `BlurMaskFilter` beim Zeichnen in
- * ein Bild, das geht in Software auf jeder Android-Version (auf dem Bildschirm erst ab Android 9). Gerechnet mit einem Bildpunkt je dp: der Schein ist
- * weich, vergroessert gezeigt verliert er nichts, und jedes Bild bleibt klein (Handy rund 160 x 220 Punkte).
- */
-internal object NumeralGlows {
-    /** Das Bild und seine Lage in Bildpunkten des Bildschirms, vom Anfang der Grundlinie aus (links und oben negativ). */
-    class Glow(val image: ImageBitmap, val left: Float, val top: Float, val width: Int, val height: Int)
-
-    private val cache = object : LinkedHashMap<String, Glow>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Glow>?) = size > 2 * Rankings.LIMIT
+    private val cache = object : LinkedHashMap<String, Art>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Art>?) = size > 2 * Rankings.LIMIT
     }
     /** So oft wurde gezeichnet (Tests). */
     @Volatile var rendered = 0
@@ -151,43 +130,70 @@ internal object NumeralGlows {
     /** Sigma der Unschaerfe von `BlurMaskFilter` ist rund 0,58 x Radius: so viel groesser, damit die Weite der Lage der Unschaerfe bei Apple entspricht. */
     private const val BLUR = 1.7f
 
-    fun get(rank: Int, m: Rankings.Metrics, aura: Rankings.Aura, density: Float): Glow? {
-        if (aura.glow <= 0f) return null
-        val key = "$rank|${m.size}|$density|${aura.tone}|${aura.toneEnd}|${aura.glow}"
+    fun get(rank: Int, m: Rankings.Metrics, aura: Rankings.Aura, density: Float): Art? {
+        val key = "$rank|${m.size}|$density|${aura.tone}|${aura.toneEnd}|${aura.glow}|${aura.rim}"
         synchronized(cache) { cache[key]?.let { return it } }
-        val glow = render(rank, m, aura, density) ?: return null
-        synchronized(cache) { cache[key] = glow; rendered++ }
-        return glow
+        val face = face(rank, m, aura, density) ?: return null
+        val art = Art(if (aura.glow > 0f) glow(rank, m, aura, density) else null, face)
+        synchronized(cache) { cache[key] = art; rendered++ }
+        return art
     }
 
-    private fun render(rank: Int, m: Rankings.Metrics, aura: Rankings.Aura, density: Float): Glow? {
-        val text = "$rank"
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = NumeralTypeface
-            textSize = m.size.toFloat() // ein Bildpunkt je dp
-            letterSpacing = if (rank >= 10) -0.02f else 0f
+    private fun glow(rank: Int, m: Rankings.Metrics, aura: Rankings.Aura, density: Float): Picture? {
+        val paint = paint(rank, m.size.toFloat()) // ein Bildpunkt je dp
+        // so weit, dass die weite Lage ganz ausgelaufen ist (sonst stuende an flachen Kanten eine gerade Linie)
+        return picture(rank, paint, aura, margin = m.bleed, scale = density) { canvas, text ->
+            paint.style = android.graphics.Paint.Style.FILL_AND_STROKE
+            paint.strokeJoin = android.graphics.Paint.Join.ROUND
+            for ((radius, strength) in listOf(m.bloomRadius.toFloat() to 0.85f, m.glowRadius.toFloat() to 1f)) {
+                paint.strokeWidth = radius
+                paint.maskFilter = android.graphics.BlurMaskFilter(radius * BLUR, android.graphics.BlurMaskFilter.Blur.NORMAL)
+                paint.alpha = (255 * aura.glow * strength).roundToInt().coerceIn(0, 255)
+                canvas.drawText(text, 0f, 0f, paint)
+            }
         }
+    }
+
+    private fun face(rank: Int, m: Rankings.Metrics, aura: Rankings.Aura, density: Float): Picture? {
+        val paint = paint(rank, m.size * density)
+        val rim = (m.rim * 2).toFloat() * density
+        // Spitze Ecken des Rands reichen bis zum Doppelten seiner Breite ueber die Ziffer hinaus
+        return picture(rank, paint, aura, margin = ceil(rim * 2).toInt(), scale = 1f) { canvas, text ->
+            paint.style = android.graphics.Paint.Style.STROKE
+            paint.strokeWidth = rim
+            paint.alpha = (255 * aura.rim).roundToInt().coerceIn(0, 255)
+            canvas.drawText(text, 0f, 0f, paint)
+            // Die Fuellung deckt die innere Haelfte des Rands
+            paint.shader = null
+            paint.style = android.graphics.Paint.Style.FILL
+            paint.color = NumeralFill
+            canvas.drawText(text, 0f, 0f, paint)
+        }
+    }
+
+    private fun paint(rank: Int, size: Float) = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = NumeralTypeface
+        textSize = size
+        letterSpacing = if (rank >= 10) -0.02f else 0f
+    }
+
+    /** Ein Bild um die Ziffer mit [margin] Rand, der Pinsel mit dem Verlauf von oben links nach unten rechts ueber die Ziffer. */
+    private fun picture(rank: Int, paint: android.graphics.Paint, aura: Rankings.Aura, margin: Int, scale: Float,
+                        draw: (android.graphics.Canvas, String) -> Unit): Picture? {
+        val text = "$rank"
         val ink = android.graphics.Rect()
         paint.getTextBounds(text, 0, text.length, ink)
         if (ink.isEmpty) return null
-        val bleed = m.bleed // so weit, dass die weite Lage ganz ausgelaufen ist (sonst stuende an flachen Kanten eine gerade Linie)
-        val w = ink.width() + 2 * bleed
-        val h = ink.height() + 2 * bleed
+        val w = ink.width() + 2 * margin
+        val h = ink.height() + 2 * margin
         val bitmap = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bitmap)
-        canvas.translate((bleed - ink.left).toFloat(), (bleed - ink.top).toFloat())
-        // Verlauf von oben links nach unten rechts ueber die Ziffer
+        canvas.translate((margin - ink.left).toFloat(), (margin - ink.top).toFloat())
         paint.shader = android.graphics.LinearGradient(ink.left.toFloat(), ink.top.toFloat(), ink.right.toFloat(), ink.bottom.toFloat(),
             argb(aura.tone), argb(aura.toneEnd), android.graphics.Shader.TileMode.CLAMP)
-        paint.style = android.graphics.Paint.Style.FILL_AND_STROKE
-        paint.strokeJoin = android.graphics.Paint.Join.ROUND
-        for ((radius, strength) in listOf(m.bloomRadius.toFloat() to 0.85f, m.glowRadius.toFloat() to 1f)) {
-            paint.strokeWidth = radius
-            paint.maskFilter = android.graphics.BlurMaskFilter(radius * BLUR, android.graphics.BlurMaskFilter.Blur.NORMAL)
-            paint.alpha = (255 * aura.glow * strength).roundToInt().coerceIn(0, 255)
-            canvas.drawText(text, 0f, 0f, paint)
-        }
-        return Glow(bitmap.asImageBitmap(), (ink.left - bleed) * density, (ink.top - bleed) * density, (w * density).roundToInt(), (h * density).roundToInt())
+        draw(canvas, text)
+        return Picture(bitmap.asImageBitmap(), ((ink.left - margin) * scale).roundToInt(), ((ink.top - margin) * scale).roundToInt(),
+            (w * scale).roundToInt(), (h * scale).roundToInt())
     }
 }
 
@@ -195,22 +201,12 @@ internal object NumeralGlows {
  * Die Rangziffer mit Lichtschein, Schein an der Kontur, Rand und deckender Fuellung (die Bedienungshilfen lesen sie mit der Karte), in einer Zeichnung. Die
  * Grundlinie liegt auf der Unterkante des Felds (die Ziffer steht auf der Unterkante des Plakats). Bis 1.2.48 waren es fuenf Textelemente, jedes eigens
  * gemessen, die drei Lagen des Scheins mit der Deckkraft ihrer Ebene (`Modifier.alpha`, nach den Regeln von Compose ueber eine Zwischenflaeche gezeichnet;
- * Apple 112.1: das Ruckeln am iPad kam von solchen Flaechen). Seit 1.2.58 ist der Schein ein fertiges Bild (`NumeralGlows`). Am Geraet nicht gemessen.
+ * Apple 112.1: das Ruckeln am iPad kam von solchen Flaechen). Schein und Ziffer sind fertige Bilder (`NumeralImages`). Am Geraet nicht gemessen.
  */
 @Composable
 private fun Numeral(rank: Int, m: Rankings.Metrics, aura: Rankings.Aura, modifier: Modifier) {
     val density = LocalDensity.current
-    val measurer = rememberTextMeasurer(cacheSize = 0)
-    val layout = remember(rank, m.size, density, measurer) {
-        NumeralLayouts.get("$rank|${m.size}|${density.density}|${density.fontScale}") {
-            val fontSize = with(density) { m.size.dp.toSp() }
-            measurer.measure("$rank", TextStyle(fontFamily = NumeralFont, fontWeight = FontWeight.Bold, fontSize = fontSize, lineHeight = fontSize,
-                letterSpacing = if (rank >= 10) (-0.02).em else 0.em), maxLines = 1, softWrap = false, density = density)
-        }
-    }
-    val glow = remember(rank, m, aura, density.density) { NumeralGlows.get(rank, m, aura, density.density) }
-    val rim = Brush.linearGradient(listOf(rgb(aura.tone), rgb(aura.toneEnd)))
-    val rimPx = with(density) { (m.rim * 2).dp.toPx() }
+    val art = remember(rank, m, aura, density.density) { NumeralImages.get(rank, m, aura, density.density) }
     val posterHPx = with(density) { m.posterH.dp.toPx() }
     val haloLiftPx = with(density) { m.haloLift.dp.toPx() }
     Box(
@@ -221,16 +217,12 @@ private fun Numeral(rank: Int, m: Rankings.Metrics, aura: Rankings.Aura, modifie
             val center = Offset(size.width * 0.55f, haloLiftPx + (posterHPx - haloLiftPx) * 0.5f)
             if (aura.glow > 0f) drawCircle(Brush.radialGradient(0f to rgb(aura.haloTone, 0.45f * aura.glow), 0.5f to rgb(aura.haloToneEnd, 0.16f * aura.glow),
                 1f to Color.Transparent, center = center, radius = radius), radius = radius, center = center)
-            val topLeft = Offset(0f, size.height - layout.firstBaseline.roundToInt())
-            // Schein an der Kontur: das fertige Bild, an der Grundlinie ausgerichtet
-            if (glow != null) {
-                val baseline = topLeft.y + layout.firstBaseline
-                drawImage(glow.image, dstOffset = IntOffset(glow.left.roundToInt(), (baseline + glow.top).roundToInt()), dstSize = IntSize(glow.width, glow.height),
-                    filterQuality = FilterQuality.Medium)
-            }
-            drawText(layout, rim, topLeft, alpha = aura.rim, drawStyle = Stroke(width = rimPx))
-            // Art und Deckkraft ausdruecklich: ohne Angabe bliebe die Zeichenart der vorigen Lage (Stroke) an der geteilten Messung haengen
-            drawText(layout, NumeralFill, topLeft, alpha = 1f, drawStyle = Fill)
+            val baseline = size.height.roundToInt()
+            art?.glow?.let { picture(it, baseline) }
+            art?.face?.let { picture(it, baseline) }
         },
     )
 }
+
+private fun DrawScope.picture(p: NumeralImages.Picture, baseline: Int) =
+    drawImage(p.image, dstOffset = IntOffset(p.left, baseline + p.top), dstSize = IntSize(p.width, p.height), filterQuality = FilterQuality.Medium)

@@ -34,6 +34,9 @@ import androidx.compose.ui.unit.dp
 // Weichzeichner: die Leiste bekommt dann eine dichtere Fuellung (`Backdrop.BLURS`, `barFill`).
 //
 // Nur fuer Elemente AUSSERHALB der aufgezeichneten Flaeche: ein Element darin wuerde sich selbst aufzeichnen.
+//
+// Nicht am Fernseher (`MainShell` haelt dort nichts fest): der Weichzeichner rechnete bei jedem Bild, in dem sich die Seite bewegt, die Seite noch
+// einmal, fuer einen Schimmer durch die zu 84 % deckende Leiste, auf schwachen Geraeten (Google TV Streamer). Die Leiste ist dort dichter gefuellt.
 
 /** Das festgehaltene Bild der Seite (ohne Weichzeichner keines: `layer` null). */
 @Stable

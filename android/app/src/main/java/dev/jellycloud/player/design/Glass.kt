@@ -63,19 +63,18 @@ fun Modifier.floatingGlass(shape: Shape, elevation: Dp = 18.dp, fill: Color? = n
 }
 
 /**
- * Fuellung einer Leiste: mit Weichzeichner (ab Android 12, `Backdrop`) 0,84, so dass die Farben darunter weich durchscheinen und Schrift auch dann
- * nicht lesbar wird, wenn ein Geraet den Weichzeichner nicht ausfuehrt (in den Tests unter Robolectric bleibt er wirkungslos); ohne ihn dichter.
+ * Fuellung einer Leiste: mit Weichzeichner (`blurs`, ab Android 12, `Backdrop`) 0,84, so dass die Farben darunter weich durchscheinen und Schrift
+ * auch dann nicht lesbar wird, wenn ein Geraet den Weichzeichner nicht ausfuehrt (in den Tests unter Robolectric bleibt er wirkungslos); ohne ihn
+ * dichter.
  */
-fun barFill(theme: JcTheme) = theme.glass.copy(alpha = if (Backdrop.BLURS) 0.84f else 0.94f)
+fun barFill(theme: JcTheme, blurs: Boolean = Backdrop.BLURS) = theme.glass.copy(alpha = if (blurs) 0.84f else 0.94f)
 
 /**
  * Glas der Leisten auf dem Fernseher: die obere Leiste und die Glasleiste der Knoepfe einer Kopfzeile (`TvHeaderButtons`) sind dasselbe Glas (Apple
- * 132.11; bis 1.2.114 war die Leiste der Kopfzeile heller und ohne Schatten, das Glas eines Knopfs im Inhalt). `backdrop`: die Seite darunter, nur
- * fuer eine Leiste ausserhalb von ihr. Die Kopfzeile liegt in der Seite und ueber deren Hintergrund, nie ueber Karten (sie rollt mit ihnen): der
- * weiche Schein scheint dort von selbst durch.
+ * 132.11; bis 1.2.114 war die Leiste der Kopfzeile heller und ohne Schatten, das Glas eines Knopfs im Inhalt). Ohne Weichzeichner (`Backdrop`).
  */
-fun Modifier.tvBarGlass(backdrop: Backdrop? = null): Modifier = composed {
-    floatingGlass(CircleShape, elevation = 12.dp, fill = barFill(LocalTheme.current), backdrop = backdrop)
+fun Modifier.tvBarGlass(): Modifier = composed {
+    floatingGlass(CircleShape, elevation = 12.dp, fill = barFill(LocalTheme.current, blurs = false))
 }
 
 /** Flaeche fuer Inhalt (Infokasten, Zeilen der Einstellungen): leicht abgehoben mit feiner Kante, kein Glas. */

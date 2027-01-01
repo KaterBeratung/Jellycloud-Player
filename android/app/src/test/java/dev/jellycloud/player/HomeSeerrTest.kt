@@ -29,8 +29,7 @@ import dev.jellycloud.player.core.SeerrClient
 import dev.jellycloud.player.core.SeerrOwner
 import dev.jellycloud.player.core.ServerAddresses
 import dev.jellycloud.player.ui.home.HomeStore
-import dev.jellycloud.player.ui.home.NumeralGlows
-import dev.jellycloud.player.ui.home.NumeralLayouts
+import dev.jellycloud.player.ui.home.NumeralImages
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -96,8 +95,7 @@ class HomeSeerrTest {
         waitText("Weiterschauen")
         // Ohne Seerr keine Seerr-Reihen, kein Hinweis
         assert(gone("Top 10 Filme") && gone("Filme im Trend"))
-        val measuredBefore = NumeralLayouts.measured
-        val glowsBefore = NumeralGlows.rendered
+        val numeralsBefore = NumeralImages.rendered
         onMain { model().seerr.connect(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         waitText("Top 10 Filme")
@@ -116,15 +114,13 @@ class HomeSeerrTest {
         screen.waitForIdle()
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/start-top10-reihen.png")
 
-        // Die Ziffern werden je Rang einmal gemessen und von beiden Reihen geteilt (Apple 112.1): Platz 1 und 2 der Serien messen nicht noch einmal
+        // Jede Ziffer samt Schein (W3, 1.2.58) ist ein fertiges Bild, je Rang und Farbe einmal gezeichnet und von beiden Reihen geteilt (Apple 112.1)
+        // (die Bilder bleiben fuer die Sitzung: eine fruehere Pruefung im selben Prozess kann sie schon gezeichnet haben)
         val ranks = screen.onAllNodes(hasContentDescription("Platz ", substring = true)).fetchSemanticsNodes()
             .mapNotNull { n -> n.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()?.substringAfter("Platz ")?.substringBefore(":") }
         assertTrue("Karten $ranks", ranks.size > ranks.toSet().size)
-        assertTrue("gemessen ${NumeralLayouts.measured - measuredBefore} fuer $ranks", NumeralLayouts.measured - measuredBefore <= ranks.toSet().size)
-        // Der Schein ist je Rang und Farbe ein fertiges, weichgezeichnetes Bild (W3, 1.2.58): gezeichnet, und hoechstens einmal je Rang und Reihe
-        // (die Bilder bleiben fuer die Sitzung: eine fruehere Pruefung im selben Prozess kann sie schon gezeichnet haben)
-        val glows = NumeralGlows.rendered - glowsBefore
-        assertTrue("Scheine $glows fuer $ranks", NumeralGlows.rendered > 0 && glows <= 2 * ranks.toSet().size)
+        val numerals = NumeralImages.rendered - numeralsBefore
+        assertTrue("Ziffern $numerals fuer $ranks", NumeralImages.rendered > 0 && numerals <= 2 * ranks.toSet().size)
         // Plakate so gross wie in den uebrigen Reihen (Handy 118 dp) und im Seitenverhaeltnis 2:3: bis 1.2.57 liess die Zeile dem Plakat nur die Breite ohne
         // die Ueberlappung mit der Ziffer, es war schmaler und wirkte zu hoch (W3)
         // Gemessen an Platz 1 der Serien: die Reihe steht hier ganz im Bild (die der Filme ist oben schon halb hinausgerollt, ihre Grenzen waeren beschnitten)

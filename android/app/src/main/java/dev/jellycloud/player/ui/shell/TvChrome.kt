@@ -70,7 +70,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.app.LocalAppModel
-import dev.jellycloud.player.design.Backdrop
 import dev.jellycloud.player.design.CardFocusList
 import dev.jellycloud.player.design.TvPageHeaderHeight
 import dev.jellycloud.player.design.TvPageHeaderTop
@@ -242,12 +241,11 @@ fun TvGridPage(
 fun Modifier.tvPageTop(): Modifier = windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
 
 /**
- * `bar`: Fokus der Leiste (`TvBarFocus`). `page`: die oberste Seite (`StackHost`). `backdrop`: die Seiten darunter, ab Android 12 weichgezeichnet im
- * Glas (wie die Reiterleiste auf dem Handy). `leading`: links neben der Kapsel.
+ * `bar`: Fokus der Leiste (`TvBarFocus`). `page`: die oberste Seite (`StackHost`). `leading`: links neben der Kapsel.
  */
 @Composable
 fun TvTopBar(
-    nav: Navigator, bar: TvBarFocus, page: FocusRequester, backdrop: Backdrop, modifier: Modifier = Modifier,
+    nav: Navigator, bar: TvBarFocus, page: FocusRequester, modifier: Modifier = Modifier,
     leading: @Composable () -> Unit = {},
 ) {
     val layout = LocalLayout.current
@@ -260,8 +258,7 @@ fun TvTopBar(
     val shown = shownTab(focusedTab, nav.tab)
     val concealed = TvBarRule.concealed(atRoot = nav.top.page is Page.Root, barHasFocus = barHasFocus)
     val visibility by animateFloatAsState(if (concealed) 0f else 1f, Motion.fade(), label = "tvBarVisibility")
-    // Ganz verborgen ohne Glas: kein Weichzeichnen fuer eine Flaeche, die niemand sieht
-    val glass = if (visibility > 0f) Modifier.tvBarGlass(backdrop) else Modifier
+    val glass = Modifier.tvBarGlass()
     val update = LocalAppModel.current.updater.state.collectAsState()
     val found by remember(update) { derivedStateOf { update.value.release != null } }
     TvBarRow(
