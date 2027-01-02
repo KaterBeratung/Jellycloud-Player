@@ -393,6 +393,8 @@ class CastHub(
                 delay(t.patience)
             }
             change { copy(nothingFound = devices.isEmpty()) }
+            // Warum nichts da ist, sieht man der Liste nicht an; teilen laesst es sich unter "Info"
+            if (state.value.nothingFound) home.log("Suche ohne Geraet: " + (d?.report() ?: "die Bibliothek laesst sich nicht oeffnen"))
         }
     }
 

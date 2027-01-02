@@ -42,6 +42,8 @@ interface CastDevices {
     fun useReceiver(appId: String)
     /** Noch einmal true sucht von vorn. */
     fun search(active: Boolean)
+    /** Fuer das Verbindungsprotokoll, wenn die Suche nichts fand: woran die Wege ausschieden, ohne Namen und Kennungen. */
+    fun report(): String
     /** Nur ohne Verbindung (`Off`); danach ist `link` sofort `Connecting`. */
     fun connect(device: CastDevice)
     /** stop: auch die App auf dem Fernseher beenden; sonst laeuft er weiter. Bricht auch ein Verbinden ab. */

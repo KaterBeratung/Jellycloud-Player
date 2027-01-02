@@ -18,6 +18,7 @@ class FakeCast : CastDevices {
 
     override fun useReceiver(appId: String) { calls += "receiver $appId" }
     override fun search(active: Boolean) { calls += "search $active" }
+    override fun report() = "nachgebaut"
     override fun connect(device: CastDevice) {
         calls += "connect ${device.id}"
         link.value = CastLink.Connecting(device)

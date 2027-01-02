@@ -220,6 +220,7 @@ class CastHubTest {
         app.hub.search(true)
         runCurrent()
         assertEquals(listOf(true, null, CastPhase.OFF), listOf(app.state.nothingFound, app.state.error, app.state.phase))
+        assertEquals(listOf("Suche ohne Geraet: die Bibliothek laesst sich nicht oeffnen"), app.log)
         app.hub.search(true) // "Erneut suchen"
         runCurrent()
         assertEquals(2, app.opened)
@@ -235,6 +236,7 @@ class CastHubTest {
         assertFalse(app.state.nothingFound)
         advanceTimeBy(200)
         assertTrue("nach 5 s ohne Fund", app.state.nothingFound)
+        assertEquals("und warum, steht im Protokoll", listOf("Suche ohne Geraet: nachgebaut"), app.log)
         app.hub.search(true)
         assertFalse(app.state.nothingFound)
         advanceTimeBy(6_000)

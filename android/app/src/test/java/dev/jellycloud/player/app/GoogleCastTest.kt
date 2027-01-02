@@ -1,5 +1,6 @@
 package dev.jellycloud.player.app
 
+import android.os.Bundle
 import com.google.android.gms.cast.MediaStatus
 import dev.jellycloud.player.core.CastRules
 import dev.jellycloud.player.core.CastRules.Phase
@@ -53,6 +54,12 @@ class GoogleCastTest {
         val m = read(status("IDLE", next))
         assertEquals(listOf(Phase.LOADING, "b2", 60 * Handoff.TICKS_PER_SECOND, 0L), listOf(m.phase, m.itemId, m.runTimeTicks, m.positionTicks))
         assertEquals("seine Nummer, sonst gehoerte er noch zum alten Stand", 8, m.id)
+    }
+
+    /** Fuer eine laufende Sitzung steht eine Route nur, wenn sie deren Nummer nennt; die Angabe ohne Wert nimmt kein Geraet aus der Liste. */
+    @Test fun sitzungOderGeraet() {
+        fun extras(session: String?) = Bundle().apply { putString("com.google.android.gms.cast.EXTRA_SESSION_ID", session) }
+        assertEquals(listOf(false, false, false, true), listOf(null, Bundle(), extras(null), extras("s1")).map(::isSessionRoute))
     }
 
     /** Ohne Google-Dienste (hier fehlen sie wie auf manchem Handy) gibt es kein Google Cast, und nichts stuerzt ab. */

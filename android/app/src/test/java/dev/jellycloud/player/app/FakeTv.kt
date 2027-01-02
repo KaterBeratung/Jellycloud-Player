@@ -285,6 +285,8 @@ class TvLibrary(private val scope: CoroutineScope, private val tvs: Map<CastDevi
         if (active) devices.value = tvs.keys.toList()
     }
 
+    override fun report() = "nachgebaut"
+
     override fun connect(device: CastDevice) {
         check(link.value is CastLink.Off) { "erst trennen" }
         link.value = CastLink.Connecting(device)

@@ -122,10 +122,31 @@ class GoogleCast private constructor(private val app: Application, private val c
     /** Die Geraete mit Bild, auf denen der Empfaenger laeuft; keine Lautsprecher, keine Mitglieder einer Gruppe, keine Sitzung statt eines Geraets. */
     private fun castRoutes(): List<Pair<MediaRouter.RouteInfo, GoogleDevice>> {
         val selector = context.mergedSelector ?: return emptyList()
-        return router.routes.filter {
-            !it.isDefaultOrBluetooth && it.isEnabled && it.playbackType == MediaRouter.RouteInfo.PLAYBACK_TYPE_REMOTE && it.matchesSelector(selector) &&
-                it.description != "Google Cast Multizone Member" && it.extras?.containsKey(EXTRA_SESSION) != true
-        }.mapNotNull { route -> GoogleDevice.getFromBundle(route.extras)?.takeIf { it.hasCapability(GoogleDevice.CAPABILITY_VIDEO_OUT) }?.let { route to it } }
+        return router.routes.mapNotNull { route ->
+            // Zuerst das Geraet: dabei bekommen die Angaben der Route den Lader, mit dem sie sich lesen lassen
+            val device = GoogleDevice.getFromBundle(route.extras)
+            device?.takeIf { rejected(route, selector, it) == null }?.let { route to it }
+        }
+    }
+
+    /** Woran eine Route fuer die Liste ausscheidet; null: sie steht fuer ein Geraet. */
+    private fun rejected(route: MediaRouter.RouteInfo, selector: MediaRouteSelector, device: GoogleDevice?): String? = when {
+        route.isDefaultOrBluetooth -> "am Handy selbst"
+        !route.isEnabled -> "abgeschaltet"
+        route.playbackType != MediaRouter.RouteInfo.PLAYBACK_TYPE_REMOTE -> "nicht entfernt"
+        !route.matchesSelector(selector) -> "ohne den Empfaenger"
+        route.description == "Google Cast Multizone Member" -> "Mitglied einer Gruppe"
+        device == null -> "kein Cast-Geraet"
+        isSessionRoute(route.extras) -> "laufende Sitzung"
+        !device.hasCapability(GoogleDevice.CAPABILITY_VIDEO_OUT) -> "ohne Bild"
+        else -> null
+    }
+
+    override fun report(): String {
+        val selector = context.mergedSelector ?: return "die Bibliothek nennt keine Auswahl"
+        val routes = router.routes.filterNot { it.isDefaultOrBluetooth }
+        val why = routes.groupingBy { rejected(it, selector, GoogleDevice.getFromBundle(it.extras)) ?: "in der Liste" }.eachCount()
+        return "Empfaenger ${context.castOptions.receiverApplicationId}, ${routes.size} Wege" + why.entries.joinToString("") { (reason, count) -> ", $count $reason" }
     }
 
     private fun readRoutes() {
@@ -324,8 +345,6 @@ class GoogleCast private constructor(private val app: Application, private val c
     }
 
     companion object {
-        /** So kennzeichnet die Bibliothek eine Route, die fuer eine laufende Sitzung steht, nicht fuer ein Geraet. */
-        private const val EXTRA_SESSION = "com.google.android.gms.cast.EXTRA_SESSION_ID"
         private const val VOLUME_STEP = 0.05
         private var instance: GoogleCast? = null
 
@@ -352,6 +371,12 @@ class GoogleCast private constructor(private val app: Application, private val c
         }
     }
 }
+
+/**
+ * Steht die Route fuer eine laufende Sitzung statt fuer ein Geraet: dann nennt sie deren Nummer. Es zaehlt der Wert; eine Angabe ohne Wert nimmt kein
+ * Geraet aus der Liste.
+ */
+internal fun isSessionRoute(extras: Bundle?) = extras?.getString("com.google.android.gms.cast.EXTRA_SESSION_ID") != null
 
 /**
  * Der Medienstand der Bibliothek in der Form, die `CastRules.mediaOf` liest. Er gilt fuer den Augenblick, in dem er kam; positionMs ist die Stelle jetzt.
